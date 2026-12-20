@@ -109,8 +109,59 @@ def test_refusals(scenario: str) -> None:
         elif scenario == "unsupported":
             a.supported = False
         r = await s.set_checked(req, cancel)
-        assert r.reason == scenario
+        status = {
+            "cancelled": "cancelled",
+            "budget": "limit_reached",
+            "mismatch": "unverified",
+        }.get(scenario, "failed")
+        effect = {"mismatch": "unknown", "rejected": "not_applied"}.get(
+            scenario, "not_sent"
+        )
+        assert r.to_dict() == {
+            "status": status,
+            "verified": False,
+            "effect": effect,
+            "reason": scenario,
+        }
         assert not r.verified
         assert a.count == int(scenario in {"rejected", "mismatch"})
+
+    asyncio.run(exercise())
+
+
+def test_invalid_observation_revocation_and_private_identity() -> None:
+    async def exercise() -> None:
+        a = Adapter()
+        a.identity = "PRIVATE-IDENTITY"
+        s = Session(a, a, a, a, a)
+        obs = await s.observe()
+        assert "PRIVATE-IDENTITY" not in str(obs)
+        req = SetCheckedRequest.from_dict(
+            {
+                "snapshot_id": obs["snapshot_id"],
+                "element_id": obs["element_id"],
+                "desired": True,
+            }
+        )
+        a.supported = False
+        assert await s.observe() == {"reason": "unsupported"}
+        a.supported = True
+        assert (await s.set_checked(req, asyncio.Event())).reason == "stale"
+        obs = await s.observe()
+        req = SetCheckedRequest.from_dict(
+            {
+                "snapshot_id": obs["snapshot_id"],
+                "element_id": obs["element_id"],
+                "desired": True,
+            }
+        )
+        a.hook = lambda: setattr(a, "permission", False)
+        assert (await s.set_checked(req, asyncio.Event())).to_dict() == {
+            "status": "failed",
+            "verified": False,
+            "effect": "not_sent",
+            "reason": "denied",
+        }
+        assert a.count == 0
 
     asyncio.run(exercise())

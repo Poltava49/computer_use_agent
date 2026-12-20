@@ -102,3 +102,53 @@ def test_timeout_preserves_live_write(monkeypatch: pytest.MonkeyPatch) -> None:
         await s.observe()
 
     asyncio.run(exercise())
+
+
+def test_verifier_timeout_and_bounded_observation(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "_DEADLINE", 0.01)
+
+    async def exercise() -> None:
+        w = Window()
+        w.release.set()
+
+        class Verifier:
+            async def read(self) -> Reading:
+                await asyncio.Event().wait()
+                return Reading(identity="window", checked=True)
+
+        s = Session(w, Verifier(), w, w, lambda: 0.0)
+        job = asyncio.create_task(s.set_checked(await request(s), asyncio.Event()))
+        await w.started.wait()
+        observed = asyncio.create_task(s.observe())
+        result = await job
+        assert result.to_dict() == {
+            "status": "unverified",
+            "verified": False,
+            "effect": "unknown",
+            "reason": "timeout",
+        }
+        assert await observed == {"reason": "timeout"}
+        assert w.writes == 1
+
+    asyncio.run(exercise())
+
+
+def test_invalid_acknowledgement() -> None:
+    async def exercise() -> None:
+        class BadWriter:
+            async def write(self, identity: str, *, desired: bool) -> bool:
+                return object()  # type: ignore[return-value]
+
+        w = Window()
+        s = Session(w, w, BadWriter(), w, lambda: 0.0)
+        result = await s.set_checked(await request(s), asyncio.Event())
+        assert result.to_dict() == {
+            "status": "unverified",
+            "verified": False,
+            "effect": "unknown",
+            "reason": "mismatch",
+        }
+
+    asyncio.run(exercise())
