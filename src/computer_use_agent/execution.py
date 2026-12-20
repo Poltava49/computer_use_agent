@@ -281,7 +281,7 @@ class Session:
             return _result("confirmed", sent=True)
         finally:
             cancel_task.cancel()
-            await asyncio.gather(cancel_task, return_exceptions=True)
+            cancel_task.add_done_callback(_consume)
 
 
 def _consume(task: asyncio.Task[bool]) -> None:
