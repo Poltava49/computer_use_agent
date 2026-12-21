@@ -204,6 +204,8 @@ _ITEM_TYPES = {
     "command_execution",
     "file_change",
     "web_search",
+    "collab_tool_call",
+    "error",
 }
 _REASONS = {
     "confirmed",
@@ -245,6 +247,52 @@ def label(value: object, allowed: set[str]) -> str:
     return value if isinstance(value, str) and value in allowed else "unexpected"
 
 
+def error_label(value: object) -> str:
+    if isinstance(value, dict):
+        value = value.get("message")
+    if not isinstance(value, str):
+        return "unexpected"
+    lowered = value.lower()
+    markers = {
+        "transport_closed": (
+            "transport closed",
+            "transport_closed",
+            "transport has been closed",
+        ),
+        "connection_closed": (
+            "connection closed",
+            "connection_closed",
+            "connection reset",
+            "broken pipe",
+        ),
+        "timeout": ("timed out", "timeout", "deadline exceeded"),
+        "unknown_tool": ("unknown tool", "unknown_tool", "tool not found"),
+        "invalid_arguments": (
+            "invalid arguments",
+            "invalid_arguments",
+            "invalid params",
+            "invalid_params",
+        ),
+        "approval_denied": (
+            "approval denied",
+            "approval_denied",
+            "approval required",
+            "requires approval",
+        ),
+        "permission_denied": (
+            "permission denied",
+            "permission_denied",
+            "not permitted",
+        ),
+        "unsupported": ("unsupported", "not supported"),
+        "denied": ("denied",),
+    }
+    for code, words in markers.items():
+        if any(word in lowered for word in words):
+            return code
+    return "unexpected"
+
+
 def event_counts(out: bytes) -> dict[str, int]:
     counts: dict[str, int] = {}
     for line in out.splitlines():
@@ -255,9 +303,15 @@ def event_counts(out: bytes) -> dict[str, int]:
         else:
             event = event if isinstance(event, dict) else {}
             parts = [label(event.get("type"), _EVENT_TYPES)]
+            if event.get("error") is not None:
+                parts.append(error_label(event["error"]))
             item = event.get("item")
             if isinstance(item, dict):
                 parts.append(label(item.get("type"), _ITEM_TYPES))
+                if item.get("type") == "error":
+                    parts.append(error_label(item.get("message")))
+                if item.get("error") is not None:
+                    parts.append(error_label(item["error"]))
                 if item.get("type") == "mcp_tool_call":
                     parts.append(label(item.get("tool"), {"observe", "set_checked"}))
                     parts.append(

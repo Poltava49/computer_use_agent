@@ -265,14 +265,32 @@ def test_failed_evidence_retains_only_safe_diagnostics(
 )
 def test_transport_error_diagnostics_are_finite(message: str, expected: str) -> None:
     import json  # noqa: PLC0415 -- safe diagnostic fixture serialization.
+
     module = load_runner()
     events = [
-        {"type": "item.completed", "item": {"type": "error", "message": "SECRET startup"}},
-        {"type": "item.completed", "item": {"type": "mcp_tool_call", "tool": "observe", "status": "failed", "error": {"message": message}}},
+        {
+            "type": "item.completed",
+            "item": {"type": "error", "message": "SECRET startup"},
+        },
+        {
+            "type": "item.completed",
+            "item": {
+                "type": "mcp_tool_call",
+                "tool": "observe",
+                "status": "failed",
+                "error": {"message": message},
+            },
+        },
     ]
-    summary = module.event_counts(b'\n'.join(json.dumps(event).encode() for event in events))
+    summary = module.event_counts(
+        b"\n".join(json.dumps(event).encode() for event in events)
+    )
     encoded = json.dumps(summary)
-    assert expected in encoded
+    assert summary["item.completed:error:unexpected"] == 1
+    assert (
+        summary[
+            "item.completed:mcp_tool_call:" + expected + ":observe:failed:unexpected"
+        ]
+        == 1
+    )
     assert "SECRET" not in encoded
-    assert "error" in encoded
-    assert "observe" in encoded
