@@ -26,5 +26,33 @@ Runtime продукта и его контракты не меняются.
   malformed events, foreign tools, quota, timeout/cancel и отсутствие fallback.
   Живой сценарий запускает root отдельно после ревью. CI не вызывает модели/ОС.
 
-Точная supported конфигурация CLI и структура JSONL уточняются по текущим
-официальным docs и установленной версии до реализации AC-02/04.
+## Подтверждённая конфигурация
+
+Поддерживается Codex CLI 0.171.0. Сценарий не редактирует файлы авторизации
+и конфигурации. Сам официальный CLI может штатно обновить авторизацию
+ChatGPT. Auth не копируется и не переносится в новый CODEX_HOME.
+
+Отключены shell, web, agents, hooks, plugins, browser, computer use,
+code mode и установка зависимостей workspace. Используются read-only
+sandbox, approval_policy=never и только MCP-сервер cua с двумя инструментами.
+Пользовательские execpolicy rules и managed requirements сохраняются.
+В CLI может оставаться встроенный apply_patch: поддерживаемого параметра
+его отключения нет. Любые file_change, command_execution и посторонние
+вызовы отклоняются проверкой доказательств. Разрешение на запись не выдаётся.
+
+JSONL result использует structured_content. Parser требует пять завершённых
+MCP-вызовов, отсутствие незавершённых вызовов и один терминальный
+turn.completed. Произвольный текст до итогового JSON не считается ошибкой
+или доказательством выполнения.
+
+При тайм-ауте сначала посылается SIGINT, затем ограниченные SIGTERM/SIGKILL.
+Завершение вложенного MCP/окна при принудительном завершении Codex
+не доказано. State сохраняет cleanup=unknown, автоматического повтора нет.
+После живого запуска отдельно проверяется завершение собственного стенда.
+
+Источники: [официальный non-interactive guide][guide],
+[схема CLI 0.171.0][schema], [структура JSONL 0.171.0][events].
+
+[guide]: https://learn.chatgpt.com/docs/non-interactive-mode
+[schema]: https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/config.schema.json
+[events]: https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/exec/src/exec_events.rs
