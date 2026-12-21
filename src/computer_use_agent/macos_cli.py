@@ -5,6 +5,7 @@
 import argparse
 import asyncio
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from uuid import uuid4
@@ -20,11 +21,14 @@ def _stop(child: subprocess.Popen[bytes]) -> None:
             child.wait(timeout=2)
         except subprocess.TimeoutExpired:
             child.kill()
-            child.wait()
+            child.wait(timeout=2)
 
 
 async def launch(executable: Path, state_file: Path | None = None) -> None:
     """Launch only an explicitly selected owned test child and bind its lifetime."""
+    if sys.platform != "darwin":
+        raise OSError
+
     from computer_use_agent.macos_native import NativeBridge  # noqa: PLC0415 -- lazy OS bridge.
 
     with tempfile.TemporaryDirectory(prefix="cua-test-") as directory:
@@ -56,19 +60,19 @@ async def launch(executable: Path, state_file: Path | None = None) -> None:
         finally:
             if selected is not None:
                 selected.revoke()
-            await _worker(lambda: _stop(child))
-            if bridges:
-                retained = bridges[0]
-                selection = selected
 
-                def close() -> None:
-                    if selection is None:
-                        retained.close()
-                    else:
-                        with selection.lock:
-                            retained.close()
+            def cleanup() -> None:
+                try:
+                    _stop(child)
+                finally:
+                    if bridges:
+                        if selected is None:
+                            bridges[0].close()
+                        else:
+                            with selected.lock:
+                                bridges[0].close()
 
-                await _worker(close)
+            await _worker(cleanup)
 
 
 def main() -> None:
