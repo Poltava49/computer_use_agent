@@ -1,13 +1,18 @@
 # Copyright 2026 Computer Use Agent contributors
+import asyncio
 import importlib.util
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
 
-def load_runner():  # noqa: ANN201 -- dynamically loaded manual runner.
-    spec = importlib.util.spec_from_file_location('codex_smoke', Path(__file__).parents[1] / 'manual/codex_smoke.py')
-    assert spec and spec.loader
+def load_runner() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "codex_smoke", Path(__file__).parents[1] / "manual/codex_smoke.py"
+    )
+    assert spec
+    assert spec.loader
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -15,8 +20,15 @@ def load_runner():  # noqa: ANN201 -- dynamically loaded manual runner.
 
 def test_subscription_environment() -> None:
     module = load_runner()
-    result = module.environment({'PATH': '/bin', 'OPENAI_API_KEY': 'secret', 'CODEX_API_KEY': 'secret', 'CODEX_HOME': '/auth'})
-    assert result == {'PATH': '/bin', 'CODEX_HOME': '/auth'}
+    result = module.environment(
+        {
+            "PATH": "/bin",
+            "OPENAI_API_KEY": "secret",
+            "CODEX_API_KEY": "secret",
+            "CODEX_HOME": "/auth",
+        }
+    )
+    assert result == {"PATH": "/bin", "CODEX_HOME": "/auth"}
 
 
 def test_requires_consent() -> None:
@@ -26,10 +38,149 @@ def test_requires_consent() -> None:
 
 
 def test_bounded_capture() -> None:
-    import asyncio
+
     module = load_runner()
-    reader = asyncio.StreamReader()
-    reader.feed_data(b'x' * (module.MAX_OUTPUT + 1))
-    reader.feed_eof()
-    with pytest.raises(ValueError):
-        asyncio.run(module.capture(reader))
+
+    async def run() -> None:
+        reader = asyncio.StreamReader()
+        reader.feed_data(b"x" * (module.MAX_OUTPUT + 1))
+        reader.feed_eof()
+        with pytest.raises(ValueError, match="output_limit"):
+            await module.capture(reader)
+
+    asyncio.run(run())
+
+
+def test_isolated_arguments(tmp_path: Path) -> None:
+    module = load_runner()
+    argv = module.arguments(
+        "/codex",
+        tmp_path,
+        tmp_path / "work",
+        Path("/fixture"),
+        model="role-model",
+        effort="medium",
+    )
+    assert "--ignore-user-config" in argv
+    assert "--ephemeral" in argv
+    assert "--strict-config" in argv
+    assert "read-only" in argv
+    assert 'forced_login_method="chatgpt"' in argv
+    assert "features.shell_tool=false" in argv
+    assert "agents.enabled=false" in argv
+    assert "--trust" not in argv
+    assert "--ignore-rules" not in argv
+
+
+def test_quota_stops_without_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module = load_runner()
+    calls: list[list[str]] = []
+
+    async def command(argv: list[str], *_args: object) -> tuple[int, bytes, bytes]:
+        calls.append(argv)
+        if "--version" in argv:
+            return 0, b"codex-cli 0.171.0", b""
+        if "login" in argv:
+            return 0, b"Logged in using ChatGPT", b""
+        return 1, b"", b"usage limit SECRET"
+
+    monkeypatch.setattr(module, "command", command)
+    monkeypatch.setattr(module.shutil, "which", lambda _: "/codex")
+    assert (
+        asyncio.run(
+            module.run(Path("/fixture"), model="model", effort="medium", root=tmp_path)
+        )
+        == "quota_exhausted"
+    )
+    assert sum("exec" in call for call in calls) == 1
+    assert not list(tmp_path.rglob("*.log"))
+
+
+@pytest.mark.parametrize("cancelled", [False, True])
+def test_timeout_stops_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, cancelled: bool
+) -> None:
+    module = load_runner()
+    stopped = []
+
+    class Process:
+        returncode = None
+
+        def __init__(self) -> None:
+            self.stdout = asyncio.StreamReader()
+            self.stderr = asyncio.StreamReader()
+
+        async def wait(self) -> int:
+            return 0
+
+    async def spawn(*_args: object, **_kwargs: object) -> Process:
+        return Process()
+
+    async def stop(_process: object) -> None:
+        stopped.append(True)
+
+    monkeypatch.setattr(module.asyncio, "create_subprocess_exec", spawn)
+    monkeypatch.setattr(module, "stop", stop)
+
+    async def run() -> None:
+        task = asyncio.create_task(
+            module.command(["/codex"], tmp_path, {}, 10 if cancelled else 0)
+        )
+        await asyncio.sleep(0)
+        if cancelled:
+            task.cancel()
+        with pytest.raises(asyncio.CancelledError if cancelled else TimeoutError):
+            await task
+
+    asyncio.run(run())
+    assert stopped == [True]
+
+
+def test_final_message_after_progress(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import json  # noqa: PLC0415 -- local fixture serialization.
+
+    module = load_runner()
+
+    class Proof:
+        def feed(self, _event: object) -> None:
+            pass
+
+        def finish(self) -> None:
+            pass
+
+    monkeypatch.setattr(module, "evidence", Proof)
+    state = tmp_path / "fixture.json"
+    state.write_text('{"checked":true,"writes":1}')
+    messages = [
+        {
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": "Working now"},
+        },
+        {
+            "type": "item.completed",
+            "item": {"type": "agent_message", "text": '{"status":"completed"}'},
+        },
+        {"type": "turn.completed"},
+    ]
+    module.validate(b"\n".join(json.dumps(item).encode() for item in messages), state)
+
+
+def test_overall_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = load_runner()
+
+    async def blocked(*_args: object, **_kwargs: object) -> str:
+        await asyncio.Event().wait()
+        return "passed"
+
+    monkeypatch.setattr(module, "run", blocked)
+    monkeypatch.setattr(module, "DEADLINE", 0)
+    with pytest.raises(TimeoutError):
+        asyncio.run(
+            module.bounded_run(
+                Path("/fixture"), model="model", effort="medium", root=tmp_path
+            )
+        )
