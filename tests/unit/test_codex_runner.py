@@ -68,6 +68,7 @@ def test_isolated_arguments(tmp_path: Path) -> None:
     assert 'forced_login_method="chatgpt"' in argv
     assert "features.shell_tool=false" in argv
     assert "agents.enabled=false" in argv
+    assert 'code_mode.direct_only_tool_namespaces=["mcp__cua"]' in argv
     assert "--trust" not in argv
     assert "--ignore-rules" not in argv
 
