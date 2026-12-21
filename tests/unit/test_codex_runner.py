@@ -1,7 +1,7 @@
 # Copyright 2026 Computer Use Agent contributors
 import asyncio
-import tomllib
 import importlib.util
+import tomllib
 from pathlib import Path
 from types import ModuleType
 
