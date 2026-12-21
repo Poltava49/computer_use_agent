@@ -81,7 +81,7 @@ class Selection:
 
 async def _worker(call: Callable[[], object]) -> object:
     # The retained worker must outlive even repeated direct cancellation.
-    task = asyncio.create_task(asyncio.to_thread(call))
+    task = asyncio.get_running_loop().run_in_executor(None, call)
     cancelled = False
     while True:
         try:
@@ -127,7 +127,7 @@ class ReadPort:
 
     async def read(self) -> Reading | None:
         """Read anew outside the event loop."""
-        task = asyncio.create_task(asyncio.to_thread(self._read))
+        task = asyncio.get_running_loop().run_in_executor(None, self._read)
         task.add_done_callback(_consume)
         value = await asyncio.shield(task)
         return value if isinstance(value, Reading) else None
@@ -171,7 +171,7 @@ class MacSession:
         )
 
 
-def _consume(task: asyncio.Task[object]) -> None:
+def _consume[T](task: asyncio.Future[T]) -> None:
     """Consume late read failures while retained workers finish safely."""
     if not task.cancelled():
         task.exception()
