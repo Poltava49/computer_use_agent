@@ -194,3 +194,26 @@ def test_overall_deadline(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
                 Path("/fixture"), model="model", effort="medium", root=tmp_path
             )
         )
+
+
+def test_failed_evidence_retains_only_safe_diagnostics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import json  # noqa: PLC0415 -- diagnostic fixture serialization.
+    module = load_runner()
+    class Proof:
+        def feed(self, _event: object) -> None:
+            message = 'SECRET private path and narration'
+            raise ValueError(message)
+        def finish(self) -> None:
+            pass
+        def summary(self) -> dict[str, object]:
+            return {'accepted_steps': 0, 'pending_calls': 0, 'terminal': False}
+    monkeypatch.setattr(module, 'evidence', Proof)
+    event = {'type': 'item.completed', 'item': {'type': 'mcp_tool_call', 'tool': 'observe', 'status': 'completed', 'arguments': {'secret': 'SECRET'}, 'result': {'structured_content': {'reason': 'unsupported', 'title': 'SECRET'}}}}
+    with pytest.raises(ValueError):
+        module.validate(json.dumps(event).encode(), tmp_path / 'fixture.json')
+    diagnostic = json.loads((tmp_path / 'diagnostics.json').read_text())
+    assert diagnostic['stage'] == 'evidence'
+    assert diagnostic['error_code'] == 'invalid_evidence'
+    assert diagnostic['accepted_steps'] == 0
+    assert 'unsupported' in json.dumps(diagnostic)
+    assert 'SECRET' not in json.dumps(diagnostic)
