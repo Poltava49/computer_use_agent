@@ -92,3 +92,17 @@ window_native.py: NativeWindowReader(pid, window_index, *, consent, api=None),
 read() -> NativeTree, close(). Все native вызовы из одного worker за раз.
 window_mcp.py: build_server(session), dispatch(session,name,arguments), serve(session).
 window_cli.py: python -m computer_use_agent.window_cli с локальными аргументами.
+
+## Живая приёмка AC-09
+
+После отдельного явного разрешения пользователя выполнен window_smoke.py
+на собственном WindowTreeApp. Результат: window_smoke_passed.
+Настоящий MCP SDK дважды получил структуру реального AX окна с ролями
+window, group, button, text_field и checkbox. Оба снимка прошли независимую
+проверку схемы и иерархии; ссылки двух снимков не пересекаются.
+Внешний счётчик подтвердил writes=0 до и после чтений. После отключения MCP
+стенд оставался жив; завершил его только владеющий им manual test.
+Дополнительно подтверждено отсутствие процесса стенда после проверки.
+Модель, рабочие окна и содержимое полей не использовались.
+Это проверка собственного стенда; совместимость сторонних приложений
+нужно проверять отдельно после явного выбора пользователя.
