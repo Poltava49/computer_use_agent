@@ -81,8 +81,10 @@ uv run --locked python tests/manual/macos_smoke.py \
 ## Проверка через Codex CLI
 
 [Сценарий Codex](specs/codex-smoke.md) проверяет полный цикл через модель.
-Нужны Codex CLI 0.171.0, действующая авторизация ChatGPT и разрешение
-Accessibility. MODEL — доступная модель вашей подписки.
+Нужны Codex CLI 0.171.0 со штатным `codex-code-mode-host`, действующая
+авторизация ChatGPT и разрешение Accessibility. MODEL — доступная модель
+вашей подписки. Сценарий включает штатный host только своей конфигурацией
+запуска; глобальные настройки Codex не меняются.
 
 ```sh
 uv run --locked python tests/manual/codex_smoke.py \
