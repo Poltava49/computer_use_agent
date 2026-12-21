@@ -145,7 +145,9 @@ def test_repeated_cleanup_cancellation_waits_for_active_reader(
         subprocess, "Popen", lambda *_a, **_k: CleanupChild(state, stopping)
     )
     monkeypatch.setattr(
-        macos_native, "NativeBridge", lambda *_a: CleanupBridge(entered, release, closed)
+        macos_native,
+        "NativeBridge",
+        lambda *_a: CleanupBridge(entered, release, closed),
     )
     monkeypatch.setattr(macos_cli, "serve", serve)
 
