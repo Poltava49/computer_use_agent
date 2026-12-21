@@ -227,3 +227,29 @@ def test_safe_failure_diagnostics(mutation: str, code: str) -> None:
     assert summary == {"accepted_steps": 0, "pending_calls": 0, "terminal": False}
     assert "SECRET" not in str(summary) + str(error)
     assert cast("Any", proof).accepted_calls == 0
+
+
+@pytest.mark.parametrize("kind", ["item.started", "item.updated"])
+def test_error_in_unfinished_call_is_rejected(kind: str) -> None:
+    proof = evidence()
+    item = cast("dict[str, object]", sequence()[0]["item"])
+    pending = {**item, "status": "in_progress", "result": None}
+    if kind == "item.updated":
+        proof.feed({"type": "item.started", "item": pending})
+    with pytest.raises(ValueError, match="tool_failed"):
+        proof.feed({"type": kind, "item": {**pending, "error": {"message": "SECRET"}}})
+
+
+@pytest.mark.parametrize("first_type", ["mcp_tool_call", "agent_message"])
+def test_item_id_cannot_change_type(first_type: str) -> None:
+    proof = evidence()
+    mcp = sequence()[0]
+    ordinary = {"type": "item.completed", "item": {"type": "agent_message", "id": "0", "text": "SECRET"}}
+    if first_type == "mcp_tool_call":
+        proof.feed(mcp)
+        subsequent = ordinary
+    else:
+        proof.feed(ordinary)
+        subsequent = mcp
+    with pytest.raises(ValueError, match="lifecycle_error"):
+        proof.feed(subsequent)
