@@ -4,10 +4,13 @@
 
 import argparse
 import asyncio
-import subprocess
+
+# Explicit trusted local test application launcher.
+import subprocess  # nosec B404
 import sys
 import tempfile
 from pathlib import Path
+from typing import Never
 from uuid import uuid4
 
 from computer_use_agent.macos import MacSession, Selection, _worker
@@ -36,7 +39,9 @@ async def launch(executable: Path, state_file: Path | None = None) -> None:
         if state.exists():
             raise OSError
         nonce = str(uuid4())
-        child = subprocess.Popen(  # noqa: ASYNC220,S603 -- owned handle created synchronously to avoid cancellation before retention.
+        # Local executable is explicitly selected; argv is fixed and shell=False.
+        # Synchronous spawn retains ownership before the first cancellation point.
+        child = subprocess.Popen(  # noqa: ASYNC220,S603 # nosec B603
             [str(executable), "--nonce", nonce, "--state-file", str(state)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
@@ -75,11 +80,14 @@ async def launch(executable: Path, state_file: Path | None = None) -> None:
             await _worker(cleanup)
 
 
+class _Arguments(argparse.ArgumentParser):
+    def error(self, _message: str) -> Never:
+        self.exit(2, "invalid_local_arguments\n")
+
+
 def main() -> None:
     """Require local authorization before starting any native process."""
-    parser = argparse.ArgumentParser(
-        description="Owned macOS Accessibility test session"
-    )
+    parser = _Arguments(description="Owned macOS Accessibility test session")
     parser.add_argument("--test-app", type=Path, required=True)
     parser.add_argument("--allow-test-window", action="store_true", required=True)
     parser.add_argument("--state-file", type=Path)
@@ -88,7 +96,7 @@ def main() -> None:
         asyncio.run(
             launch(arguments.test_app.resolve(strict=True), arguments.state_file)
         )
-    except (OSError, TimeoutError):
+    except Exception:  # noqa: BLE001 -- fail closed without private bootstrap diagnostics.
         parser.exit(1, "test_session_unavailable\n")
 
 

@@ -166,3 +166,33 @@ def test_repeated_cleanup_cancellation_waits_for_active_reader(
         assert closed == [True]
 
     asyncio.run(run())
+
+
+def test_cli_private_failure_is_sanitized(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app = tmp_path / "app"
+    app.touch()
+    monkeypatch.setattr(
+        sys, "argv", ["cli", "--test-app", str(app), "--allow-test-window"]
+    )
+
+    async def broken(*args: object) -> None:
+        message = "SECRET-path-bootstrap"
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(macos_cli, "launch", broken)
+    with pytest.raises(SystemExit, match="1"):
+        macos_cli.main()
+    output = capsys.readouterr()
+    assert output.err == "test_session_unavailable\n"
+    assert "SECRET" not in output.out + output.err
+
+
+def test_unknown_private_argument_is_sanitized(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(sys, "argv", ["cli", "--SECRET-private"])
+    with pytest.raises(SystemExit, match="2"):
+        macos_cli.main()
+    assert capsys.readouterr().err == "invalid_local_arguments\n"
