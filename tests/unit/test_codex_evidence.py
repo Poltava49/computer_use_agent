@@ -244,7 +244,7 @@ def test_error_in_unfinished_call_is_rejected(kind: str) -> None:
 def test_item_id_cannot_change_type(first_type: str) -> None:
     proof = evidence()
     mcp = sequence()[0]
-    ordinary = {
+    ordinary: dict[str, object] = {
         "type": "item.completed",
         "item": {"type": "agent_message", "id": "0", "text": "SECRET"},
     }
