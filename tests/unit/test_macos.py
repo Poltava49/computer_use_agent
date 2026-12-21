@@ -39,7 +39,8 @@ class Native:
     def set_value(self, *, desired: bool) -> None:
         self.writes += 1
         if self.error:
-            raise OSError
+            message = "native_error"
+            raise OSError(message)
         self.value = desired
 
 
@@ -53,13 +54,14 @@ def test_owned_lifetime_and_revocation() -> None:
     assert not selected.allowed()
 
 
-@pytest.mark.parametrize('value', [None, 2, 'true', 1.0])
+@pytest.mark.parametrize("value", [None, 2, "true", 1.0])
 def test_unsupported_value(value: object) -> None:
     async def run() -> None:
         native = Native()
         native.value = value
         adapter = MacSession(Selection(Child(), native, consent=True))
         assert await adapter.reader.read() is None
+
     asyncio.run(run())
 
 
@@ -69,15 +71,16 @@ def test_refusal_before_setter_and_unknown_after() -> None:
         adapter = MacSession(Selection(Child(), native, consent=True))
         reading = await adapter.reader.read()
         assert reading is not None
-        assert not await adapter.writer.write('foreign', desired=True)
+        assert not await adapter.writer.write("foreign", desired=True)
         native.writable = False
         assert not await adapter.writer.write(reading.identity, desired=True)
         assert native.writes == 0
         native.writable = True
         native.error = True
-        with pytest.raises(OSError):
+        with pytest.raises(OSError, match="native_error"):
             await adapter.writer.write(reading.identity, desired=True)
         assert native.writes == 1
+
     asyncio.run(run())
 
 
@@ -93,4 +96,5 @@ def test_target_change_and_consent() -> None:
         assert not selection.allowed()
         native.match = True
         assert not selection.allowed()
+
     asyncio.run(run())
