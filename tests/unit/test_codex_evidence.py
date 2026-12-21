@@ -193,3 +193,37 @@ def test_started_updated_completed() -> None:
             proof.feed({"type": "item.updated", "item": pending})
         proof.feed(completed)
     proof.finish()
+
+
+@pytest.mark.parametrize(
+    ("mutation", "code"),
+    [
+        ("server", "unexpected_server"),
+        ("item", "unexpected_item"),
+        ("error", "tool_failed"),
+        ("observe", "invalid_observe"),
+    ],
+)
+def test_safe_failure_diagnostics(mutation: str, code: str) -> None:
+    proof = evidence()
+    value = sequence()[0]
+    item = cast("dict[str, Any]", value["item"])
+    if mutation == "server":
+        item["server"] = "SECRET"
+    elif mutation == "item":
+        item["type"] = "SECRET"
+    elif mutation == "error":
+        item["error"] = {"message": "SECRET"}
+    else:
+        item["result"]["structured_content"]["checked"] = "SECRET"
+    with pytest.raises(ValueError, match="invalid_evidence") as failed:
+        proof.feed(value)
+    error = cast("Any", failed.value)
+    assert str(error) == "invalid_evidence:" + code
+    assert error.code == code
+    assert error.accepted_steps == 0
+    assert error.pending_calls == 0
+    summary = cast("Any", proof).summary()
+    assert summary == {"accepted_steps": 0, "pending_calls": 0, "terminal": False}
+    assert "SECRET" not in str(summary) + str(error)
+    assert cast("Any", proof).accepted_calls == 0
