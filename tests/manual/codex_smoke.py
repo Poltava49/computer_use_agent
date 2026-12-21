@@ -120,6 +120,7 @@ def arguments(
         "web_search": "disabled",
         "project_doc_max_bytes": 0,
         "agents.enabled": False,
+        "code_mode.direct_only_tool_namespaces": ["mcp__cua"],
         "mcp_servers.cua.startup_timeout_sec": 30,
         "mcp_servers.cua.tool_timeout_sec": 10,
         "mcp_servers.cua.command": sys.executable,
