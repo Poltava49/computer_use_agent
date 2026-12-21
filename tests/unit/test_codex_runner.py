@@ -72,8 +72,18 @@ def test_isolated_arguments(tmp_path: Path) -> None:
     assert "--ignore-rules" not in argv
 
 
-def test_quota_stops_without_retry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (b"usage limit SECRET", "quota_exhausted"),
+        (b"401 unauthorized SECRET", "auth_required"),
+        (b"login expired SECRET", "auth_required"),
+        (b"token_expired SECRET", "auth_required"),
+        (b"other SECRET", "execution_failed"),
+    ],
+)
+def test_execution_failure_stops_without_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, message: bytes, expected: str
 ) -> None:
     module = load_runner()
     calls: list[list[str]] = []
@@ -84,7 +94,7 @@ def test_quota_stops_without_retry(
             return 0, b"codex-cli 0.171.0", b""
         if "login" in argv:
             return 0, b"Logged in using ChatGPT", b""
-        return 1, b"", b"usage limit SECRET"
+        return 1, b"", message
 
     monkeypatch.setattr(module, "command", command)
     monkeypatch.setattr(module.shutil, "which", lambda _: "/codex")
@@ -92,7 +102,7 @@ def test_quota_stops_without_retry(
         asyncio.run(
             module.run(Path("/fixture"), model="model", effort="medium", root=tmp_path)
         )
-        == "quota_exhausted"
+        == expected
     )
     assert sum("exec" in call for call in calls) == 1
     assert not list(tmp_path.rglob("*.log"))
