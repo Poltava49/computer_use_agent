@@ -85,6 +85,12 @@ def test_isolated_arguments(tmp_path: Path) -> None:
     }
     assert "features.multi_agent=false" not in argv
     assert "features.multi_agent_v2=false" in argv
+    assert parsed["features"]["code_mode_host"] is True
+    assert parsed["features"]["code_mode_host_grpc"] is False
+    assert parsed["features"]["shell_tool"] is False
+    assert parsed["features"]["unified_exec"] is False
+    assert parsed["approval_policy"] == "never"
+    assert parsed["web_search"] == "disabled"
     assert parsed["features"]["code_mode"] == {
         "enabled": False,
         "direct_only_tool_namespaces": ["mcp__cua"],
