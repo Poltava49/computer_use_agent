@@ -61,6 +61,7 @@ def validate_snapshot(value: object) -> set[str]:
     if not isinstance(nodes, list):
         fail()
     depths: dict[str, int] = {}
+    roles: dict[str, str] = {}
     siblings: set[tuple[str | None, int]] = set()
     for position, node in enumerate(nodes):
         require(condition=isinstance(node, dict))
@@ -88,12 +89,14 @@ def validate_snapshot(value: object) -> set[str]:
         else:
             parent = identifier(parent)
             require(condition=parent in depths and node["role"] != "window")
+            require(condition=roles[parent] != "text_field")
             depth = depths[parent] + 1
         require(
             condition=depth <= MAX_DEPTH and (parent, node["index"]) not in siblings
         )
         siblings.add((parent, node["index"]))
         depths[ref] = depth
+        roles[ref] = node["role"]
         seen.add(ref)
     return seen
 

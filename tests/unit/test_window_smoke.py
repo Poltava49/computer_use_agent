@@ -87,6 +87,25 @@ def test_smoke_validates_parent_links_and_unique_ids() -> None:
     }
 
 
+def test_smoke_rejects_text_field_descendants() -> None:
+    namespace = runpy.run_path(str(_SCRIPT))
+    validate = cast("Callable[[object], set[str]]", namespace["validate_snapshot"])
+    data = snapshot()
+    nodes = cast("list[dict[str, object]]", data["nodes"])
+    nodes[1]["role"] = "text_field"
+    nodes.append(
+        {
+            "element_id": "00000000-0000-4000-8000-000000000004",
+            "role": "other",
+            "parent_id": _CHILD,
+            "index": 0,
+            "enabled": None,
+        }
+    )
+    with pytest.raises(ValueError, match="window_smoke_validation_failed"):
+        validate(data)
+
+
 def test_smoke_requires_explicit_own_window_consent() -> None:
     namespace = runpy.run_path(str(_SCRIPT))
     main = cast("Callable[[list[str]], None]", namespace["main"])
