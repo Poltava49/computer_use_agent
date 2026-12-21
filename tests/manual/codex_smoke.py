@@ -295,6 +295,8 @@ def error_label(value: object) -> str:
         value = value.get("message")
     if not isinstance(value, str):
         return "unexpected"
+    if value.startswith("Code Mode is unavailable because "):
+        return "code_mode_unavailable"
     lowered = value.lower()
     markers = {
         "transport_closed": (

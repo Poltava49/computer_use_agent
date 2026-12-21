@@ -391,9 +391,16 @@ def test_cancelled_spawn_retains_and_stops_handle(
 
 def test_code_mode_warning_retains_no_private_reason() -> None:
     import json  # noqa: PLC0415 -- diagnostic fixture serialization.
+
     module = load_runner()
-    event = {'type': 'item.completed', 'item': {'type': 'error', 'message': 'Code Mode is unavailable because SECRET/private/path'}}
+    event = {
+        "type": "item.completed",
+        "item": {
+            "type": "error",
+            "message": "Code Mode is unavailable because SECRET/private/path",
+        },
+    }
     summary = module.event_counts(json.dumps(event).encode())
-    assert summary == {'item.completed:error:code_mode_unavailable': 1}
-    assert 'SECRET' not in json.dumps(summary)
-    assert module.error_label('Unrelated SECRET Code Mode') == 'unexpected'
+    assert summary == {"item.completed:error:code_mode_unavailable": 1}
+    assert "SECRET" not in json.dumps(summary)
+    assert module.error_label("Unrelated SECRET Code Mode") == "unexpected"
