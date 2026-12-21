@@ -304,3 +304,59 @@ def test_transport_error_diagnostics_are_finite(message: str, expected: str) -> 
         == 1
     )
     assert "SECRET" not in encoded
+
+
+@pytest.mark.parametrize("failure", ["directory", "state"])
+def test_storage_failure_does_not_expose_private_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], failure: str) -> None:
+    module = load_runner()
+    executable = tmp_path / 'fixture'
+    executable.touch()
+    monkeypatch.setattr(module.sys, 'platform', 'darwin')
+    def fail(*_args: object, **_kwargs: object) -> str:
+        message = 'SECRET private path'
+        raise OSError(message)
+    async def passed(*_args: object, **_kwargs: object) -> str:
+        return 'passed'
+    monkeypatch.setattr(module, 'bounded_run', passed)
+    if failure == 'directory':
+        monkeypatch.setattr(module.tempfile, 'mkdtemp', fail)
+    else:
+        monkeypatch.setattr(module.tempfile, 'mkdtemp', lambda **_kwargs: str(tmp_path))
+        monkeypatch.setattr(Path, 'write_text', fail)
+    with pytest.raises(SystemExit) as stopped:
+        module.main(['--test-app', str(executable), '--model', 'model', '--reasoning', 'medium', '--allow-test-window'])
+    assert stopped.value.code == 1
+    captured = capsys.readouterr()
+    assert 'codex_smoke_state_error' in captured.err
+    assert 'SECRET' not in captured.err + captured.out
+    assert 'Traceback' not in captured.err
+
+
+def test_cancelled_spawn_retains_and_stops_handle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    module = load_runner()
+    stopped = []
+    async def run() -> None:
+        entered, release = asyncio.Event(), asyncio.Event()
+        class Process:
+            returncode = None
+        process = Process()
+        async def create(*_args: object, **_kwargs: object) -> Process:
+            entered.set()
+            await release.wait()
+            return process
+        async def stop(value: object) -> None:
+            stopped.append(value)
+        monkeypatch.setattr(module.asyncio, 'create_subprocess_exec', create)
+        monkeypatch.setattr(module, 'stop', stop)
+        task = asyncio.create_task(module.command(['/codex'], tmp_path, {}, 30))
+        await entered.wait()
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        await asyncio.sleep(0)
+        assert not task.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert stopped == [process]
+    asyncio.run(run())
