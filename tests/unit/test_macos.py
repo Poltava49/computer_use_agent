@@ -98,3 +98,18 @@ def test_target_change_and_consent() -> None:
         assert not selection.allowed()
 
     asyncio.run(run())
+
+
+def test_readonly_preflight_and_permission_revocation() -> None:
+    async def run() -> None:
+        native = Native()
+        selected = Selection(Child(), native, consent=True)
+        adapter = MacSession(selected)
+        native.writable = False
+        assert await adapter.reader.read() is None
+        native.trust = False
+        assert not selected.allowed()
+        native.trust = True
+        assert not selected.allowed()
+
+    asyncio.run(run())
