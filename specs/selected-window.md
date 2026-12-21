@@ -65,6 +65,7 @@
   Неизвестный tool и неверные аргументы отклоняются до I/O.
   Разрешённые ошибки: denied, target_changed, unsupported, budget, timeout,
   busy, closed, internal_error. Ответ ошибки только {reason: CODE}, isError=true.
+  Ошибки протокола до I/O: unknown_tool и invalid_arguments.
   Исключения, пути, PID, текст приложения и raw native diagnostics не выводятся.
   MCP SDK владеет ответом отмены; обработчик не подавляет CancelledError.
 
