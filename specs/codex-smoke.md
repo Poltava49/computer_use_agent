@@ -72,3 +72,11 @@ allowlisted JSONL event/item/tool/status/domainreason. Неизвестные с
 настройка не меняет каталог модели, sandbox, права или критерии приёмки.
 Code-mode host и shell остаются отключены. Следующий live запуск проверяет
 совместимость после диагностики; автоматического повтора нет.
+
+Ошибка MCP может уточняться только конечным безопасным кодом, полученным
+из error.message в памяти. Разрешены transport_closed, connection_closed,
+timeout, unknown_tool, invalid_arguments, approval_denied, permission_denied,
+unsupported, denied и unexpected. Исходная ошибка не сохраняется. Сводка
+всего потока строится до приёмки evidence и включает события после первого
+отказа. Дополнение словаря диагностических типов не разрешает эти типы
+в критерии успеха Evidence.
