@@ -80,8 +80,8 @@ def test_isolated_arguments(tmp_path: Path) -> None:
     assert cua["default_tools_approval_mode"] == "prompt"
     assert cua["startup_readiness"] == "connection"
     assert cua["tools"] == {
-        "observe": {"approval_mode": "auto"},
-        "set_checked": {"approval_mode": "auto"},
+        "observe": {"approval_mode": "approve"},
+        "set_checked": {"approval_mode": "approve"},
     }
     assert "features.multi_agent=false" not in argv
     assert "features.multi_agent_v2=false" in argv

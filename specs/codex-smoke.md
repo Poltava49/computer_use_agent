@@ -82,8 +82,8 @@ unsupported, denied и unexpected. Исходная ошибка не сохра
 в критерии успеха Evidence.
 
 Для отдельно разрешённого пользователем сценария локальная конфигурация
-задаёт `mcp_servers.cua.tools.observe.approval_mode="auto"` и
-`mcp_servers.cua.tools.set_checked.approval_mode="auto"`. Остальные инструменты
+задаёт `mcp_servers.cua.tools.observe.approval_mode="approve"` и
+`mcp_servers.cua.tools.set_checked.approval_mode="approve"`. Остальные инструменты
 сохраняют `default_tools_approval_mode="prompt"`; enabled_tools содержит
 ровно observe и set_checked. `startup_readiness="connection"` требует
 подтверждения подключения. Глобальные approval_policy=never, read-only
