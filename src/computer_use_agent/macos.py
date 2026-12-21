@@ -113,13 +113,17 @@ class ReadPort:
 
     def _read(self) -> Reading | None:
         selected = self._selection
-        with selected.lock:
+        if not selected.lock.acquire(blocking=False):
+            return None
+        try:
             if not selected.valid() or not selected.native.settable():
                 return None
             value = selected.native.read_value()
             if type(value) is not bool:
                 return None
             return Reading(selected.identity, value)
+        finally:
+            selected.lock.release()
 
     async def read(self) -> Reading | None:
         """Read anew outside the event loop."""

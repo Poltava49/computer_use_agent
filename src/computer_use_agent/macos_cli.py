@@ -23,12 +23,14 @@ def _stop(child: subprocess.Popen[bytes]) -> None:
             child.wait()
 
 
-async def launch(executable: Path) -> None:
+async def launch(executable: Path, state_file: Path | None = None) -> None:
     """Launch only an explicitly selected owned test child and bind its lifetime."""
     from computer_use_agent.macos_native import NativeBridge  # noqa: PLC0415 -- lazy OS bridge.
 
     with tempfile.TemporaryDirectory(prefix="cua-test-") as directory:
-        state = Path(directory) / "state.json"
+        state = state_file if state_file is not None else Path(directory) / "state.json"
+        if state.exists():
+            raise OSError
         nonce = str(uuid4())
         child = subprocess.Popen(  # noqa: ASYNC220,S603 -- owned handle created synchronously to avoid cancellation before retention.
             [str(executable), "--nonce", nonce, "--state-file", str(state)],
@@ -36,7 +38,7 @@ async def launch(executable: Path) -> None:
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        bridge: NativeBridge | None = None
+        bridges: list[NativeBridge] = []
         selected: Selection | None = None
         try:
             async with asyncio.timeout(5):
@@ -44,15 +46,19 @@ async def launch(executable: Path) -> None:
                     if child.poll() is not None:
                         raise OSError
                     await asyncio.sleep(0.01)
-            bridge = await asyncio.to_thread(NativeBridge, child.pid, nonce)
-            selected = Selection(child, bridge, consent=True)
+
+            def initialize() -> None:
+                bridges.append(NativeBridge(child.pid, nonce))
+
+            await _worker(initialize)
+            selected = Selection(child, bridges[0], consent=True)
             await serve(MacSession(selected).session)
         finally:
             if selected is not None:
                 selected.revoke()
             await _worker(lambda: _stop(child))
-            if bridge is not None:
-                retained = bridge
+            if bridges:
+                retained = bridges[0]
                 selection = selected
 
                 def close() -> None:
@@ -72,9 +78,12 @@ def main() -> None:
     )
     parser.add_argument("--test-app", type=Path, required=True)
     parser.add_argument("--allow-test-window", action="store_true", required=True)
+    parser.add_argument("--state-file", type=Path)
     arguments = parser.parse_args()
     try:
-        asyncio.run(launch(arguments.test_app.resolve(strict=True)))
+        asyncio.run(
+            launch(arguments.test_app.resolve(strict=True), arguments.state_file)
+        )
     except (OSError, TimeoutError):
         parser.exit(1, "test_session_unavailable\n")
 
