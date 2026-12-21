@@ -244,7 +244,10 @@ def test_error_in_unfinished_call_is_rejected(kind: str) -> None:
 def test_item_id_cannot_change_type(first_type: str) -> None:
     proof = evidence()
     mcp = sequence()[0]
-    ordinary = {"type": "item.completed", "item": {"type": "agent_message", "id": "0", "text": "SECRET"}}
+    ordinary = {
+        "type": "item.completed",
+        "item": {"type": "agent_message", "id": "0", "text": "SECRET"},
+    }
     if first_type == "mcp_tool_call":
         proof.feed(mcp)
         subsequent = ordinary
@@ -253,3 +256,11 @@ def test_item_id_cannot_change_type(first_type: str) -> None:
         subsequent = mcp
     with pytest.raises(ValueError, match="lifecycle_error"):
         proof.feed(subsequent)
+
+
+def test_ordinary_completion_cannot_repeat() -> None:
+    proof = evidence()
+    value = {"type": "item.completed", "item": {"type": "reasoning", "id": "reason"}}
+    proof.feed(value)
+    with pytest.raises(ValueError, match="lifecycle_error"):
+        proof.feed(value)

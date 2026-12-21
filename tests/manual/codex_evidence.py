@@ -46,6 +46,8 @@ class Evidence:
         self._current: dict[str, object] = {}
         self._pending: dict[str, tuple[object, object]] = {}
         self._terminal = False
+        self._types: dict[str, str] = {}
+        self._ordinary_done: set[str] = set()
 
     @property
     def accepted_calls(self) -> int:
@@ -84,6 +86,11 @@ class Evidence:
         if not isinstance(item, dict):
             self._fail(EvidenceCode.UNEXPECTED_ITEM)
         if item.get("type") in {"reasoning", "agent_message", "todo_list"}:
+            identifier = self._track_type(item)
+            if identifier in self._ordinary_done:
+                self._fail(EvidenceCode.LIFECYCLE_ERROR)
+            if kind == "item.completed":
+                self._ordinary_done.add(identifier)
             return
         if item.get("type") != "mcp_tool_call":
             self._fail(EvidenceCode.UNEXPECTED_ITEM)
@@ -91,7 +98,19 @@ class Evidence:
             self._fail(EvidenceCode.UNEXPECTED_SERVER)
         if item.get("tool") not in {"observe", "set_checked"}:
             self._fail(EvidenceCode.UNEXPECTED_TOOL)
+        self._track_type(item)
+        if item.get("error") is not None:
+            self._fail(EvidenceCode.TOOL_FAILED)
         self._lifecycle(kind, item)
+
+    def _track_type(self, item: dict[str, object]) -> str:
+        identifier, kind = item.get("id"), item.get("type")
+        if not isinstance(identifier, str) or not isinstance(kind, str):
+            self._fail(EvidenceCode.LIFECYCLE_ERROR)
+        if identifier in self._types and self._types[identifier] != kind:
+            self._fail(EvidenceCode.LIFECYCLE_ERROR)
+        self._types[identifier] = kind
+        return identifier
 
     def _lifecycle(self, kind: object, item: dict[str, object]) -> None:
         identifier = item.get("id")
