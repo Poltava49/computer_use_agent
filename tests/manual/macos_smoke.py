@@ -37,39 +37,56 @@ def counter_matches(path: Path) -> bool:
     return len(raw) < _MAX_STATE_BYTES and valid_state(json.loads(raw))
 
 
+def require(*, condition: bool) -> None:
+    # This runner also validates when Python is invoked with optimization enabled.
+    if not condition:
+        message = "macos_smoke_validation_failed"
+        raise ValueError(message)
+
+
 async def call(
     session: ClientSession, name: str, arguments: dict[str, object]
 ) -> dict[str, object]:
     result = await session.call_tool(name, arguments)
-    assert not result.isError
-    assert result.structuredContent is not None
+    require(condition=not result.isError)
+    if result.structuredContent is None:
+        message = "macos_smoke_missing_result"
+        raise ValueError(message)
     return result.structuredContent
 
 
 async def check(session: ClientSession, state: Path) -> None:
     await session.initialize()
     catalog = await session.list_tools()
-    assert [tool.name for tool in catalog.tools] == ["observe", "set_checked"]
+    require(
+        condition=[tool.name for tool in catalog.tools] == ["observe", "set_checked"]
+    )
     initial = await call(session, "observe", {})
-    assert initial["checked"] is False
+    require(condition=initial["checked"] is False)
     request = {key: initial[key] for key in ("snapshot_id", "element_id")}
     request["desired"] = True
-    assert await call(session, "set_checked", request) == {
-        "status": "completed",
-        "verified": True,
-        "effect": "applied",
-        "reason": "confirmed",
-    }
+    require(
+        condition=await call(session, "set_checked", request)
+        == {
+            "status": "completed",
+            "verified": True,
+            "effect": "applied",
+            "reason": "confirmed",
+        }
+    )
     fresh = await call(session, "observe", {})
     request.update({key: fresh[key] for key in ("snapshot_id", "element_id")})
-    assert await call(session, "set_checked", request) == {
-        "status": "completed",
-        "verified": True,
-        "effect": "not_sent",
-        "reason": "already_set",
-    }
-    assert (await call(session, "observe", {}))["checked"] is True
-    assert await asyncio.to_thread(counter_matches, state)
+    require(
+        condition=await call(session, "set_checked", request)
+        == {
+            "status": "completed",
+            "verified": True,
+            "effect": "not_sent",
+            "reason": "already_set",
+        }
+    )
+    require(condition=(await call(session, "observe", {}))["checked"] is True)
+    require(condition=await asyncio.to_thread(counter_matches, state))
 
 
 async def run(executable: Path) -> None:
