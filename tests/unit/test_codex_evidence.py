@@ -78,6 +78,7 @@ def sequence() -> list[dict[str, object]]:
             },
             4,
         ),
+        {"type": "turn.completed", "usage": {}},
     ]
 
 
@@ -138,3 +139,39 @@ def test_incomplete_or_extra_evidence() -> None:
         proof.feed(item)
     with pytest.raises(ValueError, match="invalid_evidence"):
         proof.feed(sequence()[0])
+
+
+@pytest.mark.parametrize("mutation", ["pending", "missing_terminal", "duplicate_terminal", "late_item", "contradictory", "restart"])
+def test_reject_incomplete_lifecycle(mutation: str) -> None:
+    items = sequence()
+    pending = event("observe", {}, None, 10)
+    pending["type"] = "item.started"
+    cast("dict[str, object]", pending["item"])["status"] = "in_progress"
+    if mutation == "pending":
+        items.insert(-1, pending)
+    elif mutation == "missing_terminal":
+        items.pop()
+    elif mutation == "duplicate_terminal":
+        items.append({"type": "turn.completed"})
+    elif mutation == "late_item":
+        items.append({"type": "item.completed", "item": {"type": "agent_message"}})
+    elif mutation == "restart":
+        restarted = {**items[0], "type": "item.started"}
+        items.insert(1, restarted)
+    else:
+        started = {**items[0], "type": "item.started", "item": {**cast("dict[str, object]", items[0]["item"]), "arguments": {"extra": True}, "status": "in_progress"}}
+        items.insert(0, started)
+    with pytest.raises(ValueError, match="invalid_evidence"):
+        consume(evidence(), items)
+
+
+def test_started_updated_completed() -> None:
+    proof = evidence()
+    for completed in sequence():
+        if completed["type"] == "item.completed":
+            item = cast("dict[str, object]", completed["item"])
+            pending = {**item, "status": "in_progress", "result": None}
+            proof.feed({"type": "item.started", "item": pending})
+            proof.feed({"type": "item.updated", "item": pending})
+        proof.feed(completed)
+    proof.finish()
