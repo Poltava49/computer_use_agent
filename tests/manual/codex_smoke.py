@@ -78,18 +78,64 @@ async def stop(process: asyncio.subprocess.Process) -> None:
     raise ValueError(message)
 
 
+async def cleanup(process: asyncio.subprocess.Process) -> None:
+    task = asyncio.create_task(stop(process))
+    cancelled = False
+    while not task.done():
+        try:
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            cancelled = True
+    try:
+        task.result()
+    except Exception:
+        if cancelled:
+            raise asyncio.CancelledError from None
+        raise
+    if cancelled:
+        raise asyncio.CancelledError
+
+
+async def spawn(
+    argv: list[str], cwd: Path, env: dict[str, str]
+) -> asyncio.subprocess.Process:
+    async def create() -> asyncio.subprocess.Process:
+        async with asyncio.timeout(15):
+            return await asyncio.create_subprocess_exec(
+                *argv,
+                cwd=cwd,
+                env=env,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                start_new_session=True,
+            )
+
+    task = asyncio.create_task(create())
+    cancelled = False
+    while True:
+        try:
+            process = await asyncio.shield(task)
+            break
+        except asyncio.CancelledError:
+            cancelled = True
+            if task.done():
+                process = task.result()
+                break
+        except Exception:
+            if cancelled:
+                raise asyncio.CancelledError from None
+            raise
+    if cancelled:
+        await cleanup(process)
+        raise asyncio.CancelledError
+    return process
+
+
 async def command(
     argv: list[str], cwd: Path, env: dict[str, str], seconds: int
 ) -> tuple[int, bytes, bytes]:
-    process = await asyncio.create_subprocess_exec(
-        *argv,
-        cwd=cwd,
-        env=env,
-        stdin=asyncio.subprocess.DEVNULL,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-    )
+    process = await spawn(argv, cwd, env)
     try:
         if process.stdout is None or process.stderr is None:
             message = "protocol_error"
@@ -100,13 +146,7 @@ async def command(
             )
             return await process.wait(), out, err
     finally:
-        cleanup = asyncio.create_task(stop(process))
-        while not cleanup.done():
-            try:
-                await asyncio.shield(cleanup)
-            except asyncio.CancelledError:
-                continue
-        cleanup.result()
+        await cleanup(process)
 
 
 def arguments(
@@ -489,19 +529,7 @@ class Parser(argparse.ArgumentParser):
         self.exit(2, "invalid_arguments\n")
 
 
-def main(argv: list[str] | None = None) -> None:
-    parser = Parser()
-    parser.add_argument("--test-app", type=Path, required=True)
-    parser.add_argument("--model", required=True)
-    parser.add_argument(
-        "--reasoning",
-        choices=["minimal", "low", "medium", "high", "xhigh"],
-        required=True,
-    )
-    parser.add_argument("--allow-test-window", action="store_true", required=True)
-    args = parser.parse_args(argv)
-    if sys.platform != "darwin":
-        parser.exit(1, "unsupported_platform\n")
+def execute(args: argparse.Namespace) -> str:
     root = Path(tempfile.mkdtemp(prefix="cua-codex-"))
     status = "execution_failed"
     try:
@@ -536,6 +564,26 @@ def main(argv: list[str] | None = None) -> None:
             {"status": status, "retry_allowed": False, "cleanup": "unknown", **details}
         )
     )
+    return status
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = Parser()
+    parser.add_argument("--test-app", type=Path, required=True)
+    parser.add_argument("--model", required=True)
+    parser.add_argument(
+        "--reasoning",
+        choices=["minimal", "low", "medium", "high", "xhigh"],
+        required=True,
+    )
+    parser.add_argument("--allow-test-window", action="store_true", required=True)
+    args = parser.parse_args(argv)
+    if sys.platform != "darwin":
+        parser.exit(1, "unsupported_platform\n")
+    try:
+        status = execute(args)
+    except Exception:  # noqa: BLE001 -- persistence failures must not expose private paths.
+        parser.exit(1, "codex_smoke_state_error\n")
     sys.stdout.write("codex_smoke_" + status + "\n")
     if status != "passed":
         raise SystemExit(1)
