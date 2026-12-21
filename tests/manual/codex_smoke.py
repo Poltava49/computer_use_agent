@@ -248,6 +248,18 @@ async def run(app: Path, *, model: str, effort: str, root: Path) -> str:
     )
     if code:
         data = (out + error).lower()
+        if any(
+            word in data
+            for word in (
+                b"unauthorized",
+                b"not logged in",
+                b"login expired",
+                b"token expired",
+                b"token_expired",
+                b"authentication failed",
+            )
+        ):
+            return "auth_required"
         return (
             "quota_exhausted"
             if any(word in data for word in (b"usage limit", b"quota", b"rate_limit"))
