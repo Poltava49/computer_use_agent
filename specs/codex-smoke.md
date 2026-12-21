@@ -56,3 +56,12 @@ turn.completed. Произвольный текст до итогового JSON
 [guide]: https://learn.chatgpt.com/docs/non-interactive-mode
 [schema]: https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/config.schema.json
 [events]: https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/exec/src/exec_events.rs
+
+## Безопасная диагностика отказа
+
+До повторного live запуска runner сохраняет stage, error_code и счётчики
+allowlisted JSONL event/item/tool/status/domainreason. Неизвестные строки
+заменяются на unexpected. UUID, пути, narration, raw stdout/stderr и токены
+в State запрещены. Evidence сообщает только числовой прогресс и код отказа.
+Диагностика не меняет ни один критерий успеха. Unit regression с SECRET
+обязан показать причину отказа без сохранения исходного содержимого.
