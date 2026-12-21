@@ -246,3 +246,33 @@ def test_failed_evidence_retains_only_safe_diagnostics(
     assert diagnostic["accepted_steps"] == 0
     assert "unsupported" in json.dumps(diagnostic)
     assert "SECRET" not in json.dumps(diagnostic)
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        ("Transport closed SECRET/path", "transport_closed"),
+        ("Connection closed SECRET/path", "connection_closed"),
+        ("Request timed out SECRET/path", "timeout"),
+        ("Unknown tool SECRET/path", "unknown_tool"),
+        ("Invalid arguments SECRET/path", "invalid_arguments"),
+        ("Approval denied SECRET/path", "approval_denied"),
+        ("Permission denied SECRET/path", "permission_denied"),
+        ("Unsupported SECRET/path", "unsupported"),
+        ("Access denied SECRET/path", "denied"),
+        ("SECRET/path arbitrary private text", "unexpected"),
+    ],
+)
+def test_transport_error_diagnostics_are_finite(message: str, expected: str) -> None:
+    import json  # noqa: PLC0415 -- safe diagnostic fixture serialization.
+    module = load_runner()
+    events = [
+        {"type": "item.completed", "item": {"type": "error", "message": "SECRET startup"}},
+        {"type": "item.completed", "item": {"type": "mcp_tool_call", "tool": "observe", "status": "failed", "error": {"message": message}}},
+    ]
+    summary = module.event_counts(b'\n'.join(json.dumps(event).encode() for event in events))
+    encoded = json.dumps(summary)
+    assert expected in encoded
+    assert "SECRET" not in encoded
+    assert "error" in encoded
+    assert "observe" in encoded
