@@ -1,5 +1,6 @@
 # Copyright 2026 Computer Use Agent contributors
 import asyncio
+import tomllib
 import importlib.util
 from pathlib import Path
 from types import ModuleType
@@ -68,7 +69,16 @@ def test_isolated_arguments(tmp_path: Path) -> None:
     assert 'forced_login_method="chatgpt"' in argv
     assert "features.shell_tool=false" in argv
     assert "agents.enabled=false" in argv
-    assert 'code_mode.direct_only_tool_namespaces=["mcp__cua"]' in argv
+    assert 'features.code_mode.direct_only_tool_namespaces=["mcp__cua"]' in argv
+    assert "features.code_mode.enabled=false" in argv
+    assert "features.code_mode=false" not in argv
+    assert not any(value.startswith("code_mode.") for value in argv)
+    overrides = [argv[index + 1] for index, value in enumerate(argv) if value == "-c"]
+    parsed = tomllib.loads("\n".join(overrides))
+    assert parsed["features"]["code_mode"] == {
+        "enabled": False,
+        "direct_only_tool_namespaces": ["mcp__cua"],
+    }
     assert "--trust" not in argv
     assert "--ignore-rules" not in argv
 

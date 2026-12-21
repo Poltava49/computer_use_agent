@@ -66,7 +66,8 @@ allowlisted JSONL event/item/tool/status/domainreason. Неизвестные с
 Диагностика не меняет ни один критерий успеха. Unit regression с SECRET
 обязан показать причину отказа без сохранения исходного содержимого.
 
-Для CLI 0.171.0 `code_mode.direct_only_tool_namespaces=["mcp__cua"]`
+Для CLI 0.171.0 `features.code_mode.enabled=false` вместе с
+`features.code_mode.direct_only_tool_namespaces=["mcp__cua"]`
 выставляет прямую экспозицию только нашего MCP namespace. Эта локальная
 настройка не меняет каталог модели, sandbox, права или критерии приёмки.
 Code-mode host и shell остаются отключены. Следующий live запуск проверяет
