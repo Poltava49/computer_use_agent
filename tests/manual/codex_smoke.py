@@ -136,6 +136,10 @@ def arguments(
         ],
         "mcp_servers.cua.enabled_tools": ["observe", "set_checked"],
         "mcp_servers.cua.required": True,
+        "mcp_servers.cua.default_tools_approval_mode": "prompt",
+        "mcp_servers.cua.tools.observe.approval_mode": "approve",
+        "mcp_servers.cua.tools.set_checked.approval_mode": "approve",
+        "mcp_servers.cua.startup_readiness": "connection",
     }
     for name in (
         "shell_tool",
@@ -145,7 +149,6 @@ def arguments(
         "plugins",
         "browser_use",
         "computer_use",
-        "multi_agent",
         "multi_agent_v2",
         "code_mode_only",
         "code_mode_host",
