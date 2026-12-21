@@ -141,7 +141,17 @@ def test_incomplete_or_extra_evidence() -> None:
         proof.feed(sequence()[0])
 
 
-@pytest.mark.parametrize("mutation", ["pending", "missing_terminal", "duplicate_terminal", "late_item", "contradictory", "restart"])
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "pending",
+        "missing_terminal",
+        "duplicate_terminal",
+        "late_item",
+        "contradictory",
+        "restart",
+    ],
+)
 def test_reject_incomplete_lifecycle(mutation: str) -> None:
     items = sequence()
     pending = event("observe", {}, None, 10)
@@ -159,7 +169,15 @@ def test_reject_incomplete_lifecycle(mutation: str) -> None:
         restarted = {**items[0], "type": "item.started"}
         items.insert(1, restarted)
     else:
-        started = {**items[0], "type": "item.started", "item": {**cast("dict[str, object]", items[0]["item"]), "arguments": {"extra": True}, "status": "in_progress"}}
+        started = {
+            **items[0],
+            "type": "item.started",
+            "item": {
+                **cast("dict[str, object]", items[0]["item"]),
+                "arguments": {"extra": True},
+                "status": "in_progress",
+            },
+        }
         items.insert(0, started)
     with pytest.raises(ValueError, match="invalid_evidence"):
         consume(evidence(), items)

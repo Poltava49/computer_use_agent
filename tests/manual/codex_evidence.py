@@ -21,12 +21,19 @@ class Evidence:
         self._ids: set[str] = set()
         self._references: set[str] = set()
         self._current: dict[str, object] = {}
+        self._pending: dict[str, tuple[object, object]] = {}
+        self._terminal = False
 
     def feed(self, event: object) -> None:
-        if not isinstance(event, dict):
+        if self._terminal or not isinstance(event, dict):
             fail()
         kind = event.get("type")
-        if kind in {"thread.started", "turn.started", "turn.completed"}:
+        if kind == "turn.completed":
+            if self._step != _STEPS or self._pending:
+                fail()
+            self._terminal = True
+            return
+        if kind in {"thread.started", "turn.started"}:
             return
         if kind not in {"item.started", "item.updated", "item.completed"}:
             fail()
@@ -39,9 +46,28 @@ class Evidence:
             fail()
         if item.get("tool") not in {"observe", "set_checked"}:
             fail()
-        if kind != "item.completed":
-            return
-        self._completed(item)
+        self._lifecycle(kind, item)
+
+    def _lifecycle(self, kind: object, item: dict[str, object]) -> None:
+        identifier = item.get("id")
+        if not isinstance(identifier, str) or identifier in self._ids:
+            fail()
+        signature = (item.get("tool"), item.get("arguments"))
+        if kind == "item.started":
+            if identifier in self._pending or item.get("status") != "in_progress":
+                fail()
+            self._pending[identifier] = signature
+        elif kind == "item.updated":
+            if (
+                self._pending.get(identifier) != signature
+                or item.get("status") != "in_progress"
+            ):
+                fail()
+        else:
+            if identifier in self._pending and self._pending[identifier] != signature:
+                fail()
+            self._pending.pop(identifier, None)
+            self._completed(item)
 
     def _completed(self, item: dict[str, object]) -> None:
         identifier = item.get("id")
@@ -100,5 +126,5 @@ class Evidence:
         self._current = parsed.to_dict()
 
     def finish(self) -> None:
-        if self._step != _STEPS:
+        if self._step != _STEPS or self._pending or not self._terminal:
             fail()
