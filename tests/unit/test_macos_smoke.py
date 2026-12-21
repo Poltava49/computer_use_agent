@@ -1,13 +1,16 @@
 # Copyright 2026 Computer Use Agent contributors
 
 import runpy
-from collections.abc import Callable
 from pathlib import Path
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import pytest
 
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 _SCRIPT = Path(__file__).parents[1] / "manual" / "macos_smoke.py"
+_ARGUMENT_ERROR = 2
 
 
 @pytest.mark.parametrize("arguments", [[], ["--test-app", "/unused"]])
@@ -16,7 +19,7 @@ def test_smoke_requires_explicit_consent(arguments: list[str]) -> None:
     main = cast("Callable[[list[str]], None]", namespace["main"])
     with pytest.raises(SystemExit) as stopped:
         main(arguments)
-    assert stopped.value.code == 2
+    assert stopped.value.code == _ARGUMENT_ERROR
 
 
 @pytest.mark.parametrize(
