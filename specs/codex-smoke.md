@@ -80,3 +80,13 @@ unsupported, denied и unexpected. Исходная ошибка не сохра
 всего потока строится до приёмки evidence и включает события после первого
 отказа. Дополнение словаря диагностических типов не разрешает эти типы
 в критерии успеха Evidence.
+
+Для отдельно разрешённого пользователем сценария локальная конфигурация
+задаёт `mcp_servers.cua.tools.observe.approval_mode="auto"` и
+`mcp_servers.cua.tools.set_checked.approval_mode="auto"`. Остальные инструменты
+сохраняют `default_tools_approval_mode="prompt"`; enabled_tools содержит
+ровно observe и set_checked. `startup_readiness="connection"` требует
+подтверждения подключения. Глобальные approval_policy=never, read-only
+sandbox и managed policies не меняются. Устаревший features.multi_agent
+не используется: agents.enabled=false и multi_agent_v2=false сохраняются.
+Evidence не игнорирует предупреждения item.error.
