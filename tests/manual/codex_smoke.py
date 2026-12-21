@@ -185,21 +185,121 @@ def arguments(
     return argv
 
 
-def validate(out: bytes, state: Path) -> None:
-    proof = evidence()
-    final: object = None
+_EVENT_TYPES = {
+    "thread.started",
+    "turn.started",
+    "turn.completed",
+    "turn.failed",
+    "error",
+    "item.started",
+    "item.updated",
+    "item.completed",
+}
+_ITEM_TYPES = {
+    "mcp_tool_call",
+    "agent_message",
+    "reasoning",
+    "todo_list",
+    "command_execution",
+    "file_change",
+    "web_search",
+}
+_REASONS = {
+    "confirmed",
+    "already_set",
+    "denied",
+    "stale",
+    "target_changed",
+    "cancelled",
+    "timeout",
+    "budget",
+    "rejected",
+    "mismatch",
+    "busy",
+    "unsupported",
+    "pending_review",
+    "invalid_arguments",
+    "internal_error",
+}
+_ERROR_CODES = {
+    "unexpected_event",
+    "unexpected_item",
+    "unexpected_tool",
+    "unexpected_server",
+    "tool_failed",
+    "invalid_observe",
+    "wrong_action",
+    "wrong_result",
+    "pending_calls",
+    "missing_terminal",
+    "premature_terminal",
+    "late_event",
+    "lifecycle_error",
+    "extra_call",
+    "invalid_evidence",
+}
+
+
+def label(value: object, allowed: set[str]) -> str:
+    return value if isinstance(value, str) and value in allowed else "unexpected"
+
+
+def event_counts(out: bytes) -> dict[str, int]:
+    counts: dict[str, int] = {}
     for line in out.splitlines():
-        event = json.loads(line)
-        proof.feed(event)
-        if (
-            event.get("type") == "item.completed"
-            and event.get("item", {}).get("type") == "agent_message"
-        ):
-            final = event["item"]["text"]
-    proof.finish()
+        try:
+            event = json.loads(line)
+        except (ValueError, UnicodeError):
+            key = "invalid_json"
+        else:
+            event = event if isinstance(event, dict) else {}
+            parts = [label(event.get("type"), _EVENT_TYPES)]
+            item = event.get("item")
+            if isinstance(item, dict):
+                parts.append(label(item.get("type"), _ITEM_TYPES))
+                if item.get("type") == "mcp_tool_call":
+                    parts.append(label(item.get("tool"), {"observe", "set_checked"}))
+                    parts.append(
+                        label(
+                            item.get("status"), {"in_progress", "completed", "failed"}
+                        )
+                    )
+                    result = item.get("result")
+                    result = result if isinstance(result, dict) else {}
+                    value = result.get("structured_content")
+                    value = value if isinstance(value, dict) else {}
+                    parts.append(label(value.get("reason"), _REASONS))
+            key = ":".join(parts)
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def save_diagnostic(
+    root: Path,
+    stage: str,
+    *,
+    error_code: str = "none",
+    counts: dict[str, int] | None = None,
+    progress: dict[str, object] | None = None,
+) -> None:
+    safe: dict[str, object] = {
+        "stage": stage,
+        "error_code": error_code,
+        "counts": counts or {},
+    }
+    for name in ("accepted_steps", "pending_calls"):
+        value = (progress or {}).get(name, 0)
+        safe[name] = value if type(value) is int else 0
+    (root / "diagnostics.json").write_text(json.dumps(safe))
+
+
+def check_final(final: object) -> None:
     if not isinstance(final, str) or json.loads(final) != {"status": "completed"}:
         message = "invalid_final"
         raise ValueError(message)
+
+
+def check_counter(state: Path) -> None:
     with state.open("rb") as stream:
         raw = stream.read(MAX_STATE_BYTES + 1)
     if len(raw) > MAX_STATE_BYTES:
@@ -217,7 +317,51 @@ def validate(out: bytes, state: Path) -> None:
         raise ValueError(message)
 
 
+def validate(out: bytes, state: Path) -> None:
+    proof = evidence()
+    final: object = None
+    stage = "evidence"
+    code = "none"
+    counts = event_counts(out)
+    try:
+        for line in out.splitlines():
+            event = json.loads(line)
+            proof.feed(event)
+            if (
+                event.get("type") == "item.completed"
+                and event.get("item", {}).get("type") == "agent_message"
+            ):
+                final = event["item"]["text"]
+        proof.finish()
+        stage = "final"
+        check_final(final)
+        stage = "counter"
+        check_counter(state)
+        stage = "complete"
+    except Exception as error:
+        code = {
+            "evidence": "invalid_evidence",
+            "final": "invalid_final",
+            "counter": "invalid_counter",
+        }.get(stage, "invalid_evidence")
+        if stage == "evidence":
+            candidate = getattr(error, "code", None)
+            if isinstance(candidate, str) and candidate in _ERROR_CODES:
+                code = candidate
+        raise
+    finally:
+        progress: object = getattr(proof, "summary", dict)()
+        save_diagnostic(
+            state.parent,
+            stage,
+            error_code=code,
+            counts=counts,
+            progress=progress if isinstance(progress, dict) else {},
+        )
+
+
 async def run(app: Path, *, model: str, effort: str, root: Path) -> str:
+    save_diagnostic(root, "capabilities")
     env = environment(dict(os.environ))
     codex = shutil.which("codex")
     if codex is None:
@@ -225,6 +369,7 @@ async def run(app: Path, *, model: str, effort: str, root: Path) -> str:
     code, version, _ = await command([codex, "--version"], root, env, 15)
     if code or b"codex-cli 0.171.0" not in version:
         return "unsupported_cli"
+    save_diagnostic(root, "authentication")
     code, login, error = await command([codex, "login", "status"], root, env, 15)
     if code or b"Logged in using ChatGPT" not in login + error:
         return "auth_required"
@@ -240,11 +385,18 @@ async def run(app: Path, *, model: str, effort: str, root: Path) -> str:
             }
         )
     )
+    save_diagnostic(root, "execution")
     code, out, error = await command(
         arguments(codex, root, workspace, app, model=model, effort=effort),
         workspace,
         env,
         DEADLINE,
+    )
+    save_diagnostic(
+        root,
+        "execution",
+        error_code="execution_failed" if code else "none",
+        counts=event_counts(out),
     )
     if code:
         data = (out + error).lower()
@@ -309,8 +461,22 @@ def main(argv: list[str] | None = None) -> None:
         status = "cancelled"
     except Exception:  # noqa: BLE001 -- never expose raw model events or private paths.
         status = "invalid_evidence"
+    diagnostic_path = root / "diagnostics.json"
+    details = (
+        json.loads(diagnostic_path.read_text())
+        if diagnostic_path.is_file()
+        else {"stage": "startup", "counts": {}, "accepted_steps": 0, "pending_calls": 0}
+    )
+    if status != "passed" and details.get("error_code") in {
+        None,
+        "none",
+        "execution_failed",
+    }:
+        details["error_code"] = status
     (root / "state.json").write_text(
-        json.dumps({"status": status, "retry_allowed": False, "cleanup": "unknown"})
+        json.dumps(
+            {"status": status, "retry_allowed": False, "cleanup": "unknown", **details}
+        )
     )
     sys.stdout.write("codex_smoke_" + status + "\n")
     if status != "passed":
