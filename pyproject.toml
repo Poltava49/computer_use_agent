@@ -3,7 +3,9 @@ name = "computer-use-agent"
 version = "0.1.0"
 description = "Contracts for a desktop automation agent"
 requires-python = ">=3.12"
-dependencies = []
+dependencies = [
+    "mcp>=1.26,<2",
+]
 
 [build-system]
 requires = ["uv_build>=0.11.13,<0.12"]
