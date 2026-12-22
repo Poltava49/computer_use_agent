@@ -207,7 +207,8 @@ class SelectedCheckboxNative:
     ) -> "SelectedCheckboxNative":
         """Own and revalidate a trusted local chain without repeating selectors."""
         _validate_adoption(pid, incarnation, app, chain)
-        self = cls.__new__(cls)
+        self = _AdoptedCheckboxNative.__new__(_AdoptedCheckboxNative)
+        self._adopting = True
         self._api = api
         self._pid = pid
         self._incarnation = incarnation
@@ -236,6 +237,7 @@ class SelectedCheckboxNative:
             with suppress(Exception):
                 self.close()
             _adoption_error(error)
+        self._adopting = False
         return self
 
     def _target_changed(self) -> NoReturn:
@@ -519,3 +521,15 @@ class SelectedCheckboxNative:
         if self._app:
             self._api.call("CFRelease", self._app)
             self._app = 0
+
+
+class _AdoptedCheckboxNative(SelectedCheckboxNative):
+    """Preserve catalog limit failures only while validating retained adoption."""
+
+    _adopting: bool
+
+    def _process(self) -> tuple[int, int]:
+        if self._adopting:
+            return self._api.incarnation(self._pid)
+        # Once published, retain the previous permanent identity-loss behavior.
+        return super()._process()
