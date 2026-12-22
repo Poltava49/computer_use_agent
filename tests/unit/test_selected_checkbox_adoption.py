@@ -461,3 +461,45 @@ def test_published_adoption_keeps_previous_revocation_semantics() -> None:
         native.matches()
     native.close()
     borrowed_refs_preserved(api)
+
+
+def test_adopted_close_drains_once_after_release_effect_and_sanitizes() -> None:
+    class ReleaseAPI(AdoptionAPI):
+        failing = False
+
+        def call(self, name: str, *args: object) -> int:
+            result = super().call(name, *args)
+            if self.failing and name == "CFRelease" and args[0] == 3:  # noqa: PLR2004 -- first released leaf.
+                message = "SECRET CFRelease path"
+                raise RuntimeError(message)
+            return result
+
+    api = ReleaseAPI()
+    native = adopt(api)
+    api.calls.clear()
+    api.failing = True
+    with pytest.raises(OSError, match="unsupported") as error:
+        native.close()
+    assert "SECRET" not in str(error.value)
+    assert error.value.__suppress_context__
+    native.close()
+    assert [args[0] for name, args in api.calls if name == "CFRelease"] == [3, 4, 2, 1]
+    borrowed_refs_preserved(api)
+
+
+def test_partial_adoption_cleanup_drains_once_after_release_exception() -> None:
+    class PartialAPI(AdoptionAPI):
+        def call(self, name: str, *args: object) -> int:
+            result = super().call(name, *args)
+            if name == "CFRelease" and args[0] == 4:  # noqa: PLR2004 -- last successfully retained ancestor.
+                message = "SECRET cleanup path"
+                raise RuntimeError(message)
+            return result
+
+    api = PartialAPI()
+    api.fail_retain = 4
+    with pytest.raises(OSError, match="unsupported") as error:
+        adopt(api)
+    assert "SECRET" not in str(error.value)
+    assert [args[0] for name, args in api.calls if name == "CFRelease"] == [4, 2, 1]
+    borrowed_refs_preserved(api)
