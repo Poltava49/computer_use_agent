@@ -177,6 +177,63 @@ def test_scan_once_and_no_inherited_read_bypass() -> None:
     assert not any(api.refs.values())
 
 
+def test_close_drains_after_release_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = fake()
+    catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
+    catalog.scan()
+    original = api.call
+    failed = [False]
+
+    def call(name: str, *args: object) -> int:
+        result = original(name, *args)
+        if name == "CFRelease" and not failed[0]:
+            failed[0] = True
+            message = "PRIVATE_RELEASE_SECRET"
+            raise RuntimeError(message)
+        return result
+
+    monkeypatch.setattr(api, "call", call)
+    with pytest.raises(WindowReadError, match="unsupported") as caught:
+        catalog.close()
+    assert "PRIVATE" not in str(caught.value)
+    assert not any(api.refs.values())
+    catalog.close()
+
+
+def test_scan_deadline_checked_after_temporary_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    api = fake()
+    catalog = CheckboxCatalogNative(42, 0, consent=True, api=api, clock=lambda: now[0])
+    clear = cast("Callable[[], None]", getattr(catalog, "_clear_temps"))
+
+    def cleanup() -> None:
+        clear()
+        now[0] = 5.0
+
+    monkeypatch.setattr(catalog, "_clear_temps", cleanup)
+    with pytest.raises(WindowReadError, match="timeout"):
+        catalog.scan()
+    assert not any(api.refs.values())
+
+
+def test_take_ttl_checked_after_catalog_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = [0.0]
+    api = fake()
+    catalog = CheckboxCatalogNative(42, 0, consent=True, api=api, clock=lambda: now[0])
+    catalog.scan()
+    close = catalog.close
+
+    def cleanup() -> None:
+        close()
+        now[0] = 10.0
+
+    monkeypatch.setattr(catalog, "close", cleanup)
+    with pytest.raises(WindowReadError, match="timeout"):
+        target = catalog.take(0)
+        target.close()
+    assert not any(api.refs.values())
+
+
 @pytest.mark.parametrize("kind", ["process", "window"])
 def test_target_change_in_last_chain_validation_rejects(
     kind: str, monkeypatch: pytest.MonkeyPatch,
