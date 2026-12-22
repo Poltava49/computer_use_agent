@@ -7,6 +7,7 @@ import asyncio
 import time
 
 from computer_use_agent.execution import Reading, Session
+from computer_use_agent.lifecycle import ShutdownError, supervise
 from computer_use_agent.mcp_stdio import serve
 
 
@@ -40,7 +41,12 @@ def main() -> None:
     parser.parse_args()
     demo = DemoCheckbox()
     session = Session(demo, demo, demo, demo, time.monotonic)
-    asyncio.run(serve(session))
+    try:
+        asyncio.run(supervise(serve(session)))
+    except ShutdownError:
+        parser.exit(143, "demo_cancelled\n")
+    except Exception:  # noqa: BLE001 -- never expose private transport diagnostics.
+        parser.exit(1, "demo_unavailable\n")
 
 
 if __name__ == "__main__":

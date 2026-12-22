@@ -6,6 +6,7 @@ import asyncio
 import sys
 from typing import Never
 
+from computer_use_agent.lifecycle import ShutdownError, supervise
 from computer_use_agent.macos import _worker
 from computer_use_agent.window_mcp import serve
 from computer_use_agent.window_session import WindowSession
@@ -65,7 +66,9 @@ def main() -> None:
     parser.add_argument("--allow-selected-window", action="store_true", required=True)
     arguments = parser.parse_args()
     try:
-        asyncio.run(launch(arguments.pid, arguments.window_index))
+        asyncio.run(supervise(launch(arguments.pid, arguments.window_index)))
+    except ShutdownError:
+        parser.exit(143, "session_cancelled\n")
     except KeyboardInterrupt:
         parser.exit(130, "window_session_cancelled\n")
     except Exception:  # noqa: BLE001 -- never reveal process, path or native diagnostics.

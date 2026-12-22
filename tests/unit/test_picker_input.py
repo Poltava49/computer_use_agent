@@ -1,22 +1,15 @@
 # Copyright 2026 Computer Use Agent contributors
 import asyncio
-import importlib.util
 import os
-from pathlib import Path
 from types import ModuleType
 
 import pytest
 
+from computer_use_agent import stdio_input
+
 
 def load() -> ModuleType:
-    spec = importlib.util.spec_from_file_location(
-        "picker_input", Path(__file__).parents[1] / "fixtures/picker_input.py"
-    )
-    assert spec
-    assert spec.loader
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+    return stdio_input
 
 
 def test_utf8_replacement_eof_and_owned_fd() -> None:

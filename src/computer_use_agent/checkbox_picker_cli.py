@@ -14,6 +14,7 @@ from computer_use_agent.checkbox_review import (
     ReviewPreview,
 )
 from computer_use_agent.checkbox_review_cli import Terminal, _terminal
+from computer_use_agent.lifecycle import ShutdownError, supervise
 from computer_use_agent.macos import _worker
 from computer_use_agent.mcp_stdio import serve
 from computer_use_agent.selected_checkbox import (
@@ -141,7 +142,9 @@ def main() -> None:
     if sys.platform != "darwin":
         parser.exit(1, "picker_unavailable\n")
     try:
-        asyncio.run(launch(arguments.pid, arguments.window_index))
+        asyncio.run(supervise(launch(arguments.pid, arguments.window_index)))
+    except ShutdownError:
+        parser.exit(143, "session_cancelled\n")
     except KeyboardInterrupt:
         parser.exit(130, "picker_cancelled\n")
     except Exception:  # noqa: BLE001 -- never publish terminal paths or native diagnostics.

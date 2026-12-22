@@ -7,9 +7,9 @@ import logging
 
 from mcp import types
 from mcp.server.lowlevel import Server
-from mcp.server.stdio import stdio_server
 
 from computer_use_agent.contracts import ObserveRequest
+from computer_use_agent.stdio_input import stdio_server
 from computer_use_agent.window_contracts import WindowReadError
 from computer_use_agent.window_session import WindowSession
 

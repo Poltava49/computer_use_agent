@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Never
 from uuid import uuid4
 
+from computer_use_agent.lifecycle import ShutdownError, supervise
 from computer_use_agent.macos import MacSession, Selection, _worker
 from computer_use_agent.mcp_stdio import serve
 
@@ -94,8 +95,12 @@ def main() -> None:
     arguments = parser.parse_args()
     try:
         asyncio.run(
-            launch(arguments.test_app.resolve(strict=True), arguments.state_file)
+            supervise(
+                launch(arguments.test_app.resolve(strict=True), arguments.state_file)
+            )
         )
+    except ShutdownError:
+        parser.exit(143, "session_cancelled\n")
     except Exception:  # noqa: BLE001 -- fail closed without private bootstrap diagnostics.
         parser.exit(1, "test_session_unavailable\n")
 
