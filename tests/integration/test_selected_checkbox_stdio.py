@@ -249,16 +249,27 @@ def test_readonly_tree_ids_do_not_authorize_write(tmp_path: Path) -> None:
     asyncio.run(run())
 
 
-def test_native_error_after_effect_is_unknown_and_not_retried(tmp_path: Path) -> None:
+@pytest.mark.parametrize("mode", ["effect_error", "verifier_unexpected"])
+def test_native_error_after_effect_is_unknown_and_not_retried(
+    tmp_path: Path, mode: str
+) -> None:
     async def run() -> None:
         path = tmp_path / "count"
-        async with client(path, "effect_error") as session:
+        async with client(path, mode) as session:
             initial = await call(session, "observe", {})
             request = {key: initial[key] for key in ("snapshot_id", "element_id")}
             request["desired"] = True
             result = await call(session, "set_checked", request)
             assert result["reason"] == "mismatch"
             assert result["effect"] == "unknown"
+            assert path.read_text() == "1"
+            assert path.with_suffix(".done").is_file()
+            repeated = await call(session, "set_checked", request)
+            assert repeated["reason"] == "stale"
+            assert repeated["effect"] == "not_sent"
+            assert path.read_text() == "1"
+            # Permit independent reconciliation only after proving the unknown result.
+            await asyncio.to_thread(path.with_suffix(".review").touch)
             fresh = await call(session, "observe", {})
             assert fresh["checked"] is True
             request.update({key: fresh[key] for key in ("snapshot_id", "element_id")})
