@@ -533,3 +533,21 @@ class _AdoptedCheckboxNative(SelectedCheckboxNative):
             return self._api.incarnation(self._pid)
         # Once published, retain the previous permanent identity-loss behavior.
         return super()._process()
+
+    def close(self) -> None:
+        """Attempt every owned release once, even after an unknown release effect."""
+        self._closed = True
+        references = [*reversed(self._chain)]
+        if self._app:
+            references.append(self._app)
+        # Remove ownership before FFI: an exception cannot authorize a retry.
+        self._chain.clear()
+        self._app = 0
+        failed = False
+        for reference in references:
+            try:
+                self._api.call("CFRelease", reference)
+            except Exception:  # noqa: BLE001 -- drain remaining ownership, hide diagnostics.
+                failed = True
+        if failed:
+            _fail()
