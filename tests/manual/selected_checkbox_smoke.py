@@ -136,10 +136,11 @@ async def check(session: ClientSession) -> None:
     require(condition=not set(final) & (set(initial) | set(fresh)))
 
 
-def confirm_review(master: int) -> None:
+def confirm_review(master: int, *, picker: bool = False) -> None:
     """Answer only the isolated fixture's bounded private PTY challenge."""
     deadline = time.monotonic() + 5
     raw = bytearray()
+    picked = not picker
     while time.monotonic() < deadline:
         readable, _, _ = select.select(
             [master], [], [], max(0, deadline - time.monotonic())
@@ -147,8 +148,16 @@ def confirm_review(master: int) -> None:
         require(condition=bool(readable))
         raw.extend(os.read(master, 2048))
         require(condition=len(raw) < _MAX_STATE)
+        if not picked and b"Reply PICK N" in raw:
+            require(condition=b'"index": 0' in raw and b'"index": 1' in raw)
+            os.write(master, b"PICK 0\n")
+            picked = True
+            raw.clear()
+            deadline = time.monotonic() + 5
+            continue
         match = re.search(rb"CONFIRM ([0-9a-f-]{36})", raw)
         if match:
+            require(condition=picked)
             os.write(master, match.group(0) + b"\n")
             return
     fail()
@@ -170,33 +179,66 @@ async def finish_confirmation(confirmation: asyncio.Task[object] | None) -> bool
     return cancelled
 
 
+def transport_arguments(
+    pid: int, state: Path, slave: int, *, review: bool, catalog: bool, picker: bool
+) -> tuple[list[str], Path | None]:
+    """Select only fixed owned-fixture entrypoints for explicit manual modes."""
+    fixtures = Path(__file__).parents[1] / "fixtures"
+    if picker:
+        marker = state.with_suffix(".picker")
+        return [
+            str(fixtures / "picker_stand.py"),
+            os.ttyname(slave),
+            str(marker),
+            "real",
+            str(pid),
+            "normal",
+        ], marker
+    if review:
+        return [
+            str(fixtures / "checkbox_review_stand.py"),
+            os.ttyname(slave),
+            str(state),
+            "real",
+            str(pid),
+        ], state
+    if catalog:
+        marker = state.with_suffix(".catalog")
+        return [
+            str(fixtures / "catalog_stand.py"),
+            str(marker),
+            "real",
+            str(pid),
+            "normal",
+        ], marker
+    return [
+        "-m",
+        "computer_use_agent.selected_checkbox_cli",
+        "--pid",
+        str(pid),
+        "--window-index",
+        "0",
+        "--checkbox-path",
+        "0/0",
+        "--allow-checkbox-write",
+    ], None
+
+
 async def transport(
-    pid: int, state: Path, *, review: bool, catalog: bool = False
+    pid: int, state: Path, *, review: bool, catalog: bool = False, picker: bool = False
 ) -> None:
     """Use a private test terminal only for the optional local review path."""
     master = slave = -1
     confirmation: asyncio.Task[object] | None = None
     try:
-        args = [
-            "-m",
-            "computer_use_agent.selected_checkbox_cli",
-            "--pid",
-            str(pid),
-            "--window-index",
-            "0",
-            "--checkbox-path",
-            "0/0",
-            "--allow-checkbox-write",
-        ]
-        if review:
+        if review or picker:
             master, slave = pty.openpty()
-            stand = Path(__file__).parents[1] / "fixtures" / "checkbox_review_stand.py"
-            args = [str(stand), os.ttyname(slave), str(state), "real", str(pid)]
-            confirmation = asyncio.create_task(_worker(lambda: confirm_review(master)))
-        elif catalog:
-            stand = Path(__file__).parents[1] / "fixtures" / "catalog_stand.py"
-            marker = state.with_suffix(".catalog")
-            args = [str(stand), str(marker), "real", str(pid), "normal"]
+            confirmation = asyncio.create_task(
+                _worker(lambda: confirm_review(master, picker=picker))
+            )
+        args, marker = transport_arguments(
+            pid, state, slave, review=review, catalog=catalog, picker=picker
+        )
         parameters = StdioServerParameters(command=sys.executable, args=args)
         errors = await asyncio.to_thread(Path("/dev/null").open, "w")
         with errors:
@@ -207,9 +249,7 @@ async def transport(
                 if confirmation is not None:
                     await asyncio.shield(confirmation)
                 await check(session)
-                if review:
-                    require(condition=state.with_suffix(".served").is_file())
-                elif catalog:
+                if marker is not None:
                     require(condition=marker.with_suffix(".served").is_file())
     finally:
         cancelled = await finish_confirmation(confirmation)
@@ -221,7 +261,13 @@ async def transport(
             raise asyncio.CancelledError
 
 
-async def run(executable: Path, *, review: bool = False, catalog: bool = False) -> None:
+async def run(
+    executable: Path,
+    *,
+    review: bool = False,
+    catalog: bool = False,
+    picker: bool = False,
+) -> None:
     with tempfile.TemporaryDirectory(prefix="cua-checkbox-smoke-") as directory:
         state = Path(directory) / "state.json"
         child = subprocess.Popen(  # noqa: ASYNC220,S603 # nosec B603
@@ -240,7 +286,9 @@ async def run(executable: Path, *, review: bool = False, catalog: bool = False) 
                         counter_matches, state, applied=False
                     )
                 )
-                await transport(child.pid, state, review=review, catalog=catalog)
+                await transport(
+                    child.pid, state, review=review, catalog=catalog, picker=picker
+                )
                 require(condition=child.poll() is None)
                 require(
                     condition=await asyncio.to_thread(
@@ -263,6 +311,7 @@ def main(argv: list[str] | None = None) -> None:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--local-review", action="store_true")
     mode.add_argument("--catalog", action="store_true")
+    mode.add_argument("--picker", action="store_true")
     args = parser.parse_args(argv)
     if sys.platform != "darwin":
         parser.exit(1, "selected_checkbox_smoke_unsupported_platform\n")
@@ -272,6 +321,7 @@ def main(argv: list[str] | None = None) -> None:
                 args.test_app.resolve(strict=True),
                 review=args.local_review,
                 catalog=args.catalog,
+                picker=args.picker,
             )
         )
     except Exception:  # noqa: BLE001 -- never expose raw UI data or private paths.

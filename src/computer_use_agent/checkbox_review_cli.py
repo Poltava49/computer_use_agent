@@ -11,6 +11,7 @@ import termios
 import time
 from typing import Never, Self, cast
 
+from computer_use_agent.checkbox_catalog_native import CatalogEntry
 from computer_use_agent.checkbox_review import (
     CheckboxReview,
     ReviewError,
@@ -25,6 +26,7 @@ from computer_use_agent.selected_checkbox import (
 )
 from computer_use_agent.selected_checkbox_cli import _Arguments, _index, _path, _pid
 
+_MAX_CANDIDATES = 8
 _MAX_INPUT = 80
 _MAX_WAIT = 10.0
 
@@ -78,8 +80,54 @@ class Terminal:
                 _failure("declined")
             data = data[size:]
 
-    def exchange(self, preview: ReviewPreview, remaining_seconds: float) -> str:
-        """Temporarily use noncanonical input, restoring it before MCP starts."""
+    def pick(self, entries: tuple[CatalogEntry, ...], remaining_seconds: float) -> int:
+        """Choose one displayed ordinal without authorizing a write."""
+        if (
+            type(entries) is not tuple
+            or not 1 <= len(entries) <= _MAX_CANDIDATES
+            or any(
+                type(entry) is not CatalogEntry or entry.index != index
+                for index, entry in enumerate(entries)
+            )
+        ):
+            _failure("unsupported")
+        prompt = (
+            json.dumps(
+                [
+                    {"index": entry.index, "role": "checkbox", "enabled": entry.enabled}
+                    for entry in entries
+                ]
+            )
+            + "\nReply PICK N\n> "
+        )
+        reply = self._ask(prompt.encode("ascii"), remaining_seconds, require_empty=True)
+        if reply not in tuple(f"PICK {entry.index}" for entry in entries):
+            _failure("declined")
+        return int(reply[-1])
+
+    def exchange(
+        self,
+        preview: ReviewPreview,
+        remaining_seconds: float,
+        *,
+        require_empty: bool = False,
+    ) -> str:
+        """Request confirmation using the same bounded terminal framing."""
+        value = {
+            "role": "checkbox",
+            "checked": preview.checked,
+            "writable": preview.writable,
+            "challenge": preview.challenge,
+        }
+        prompt = json.dumps(value) + f"\nReply CONFIRM {preview.challenge}\n> "
+        return self._ask(
+            prompt.encode("ascii"), remaining_seconds, require_empty=require_empty
+        )
+
+    def _ask(
+        self, prompt: bytes, remaining_seconds: float, *, require_empty: bool
+    ) -> str:
+        """Restore terminal state before returning any bounded local reply."""
         if not math.isfinite(remaining_seconds) or remaining_seconds <= 0:
             _failure("expired")
         deadline = time.monotonic() + min(remaining_seconds, _MAX_WAIT)
@@ -91,22 +139,22 @@ class Terminal:
         temporary[6][termios.VTIME] = 0
         try:
             termios.tcsetattr(self._fd, termios.TCSANOW, temporary)
-            reply = self._exchange(preview, deadline)
+            if require_empty:
+                try:
+                    queued = os.read(self._fd, _MAX_INPUT + 1)
+                except BlockingIOError:
+                    queued = b""
+                if queued:
+                    _failure("declined")
+            reply = self._read_reply(prompt, deadline)
         finally:
             termios.tcsetattr(self._fd, termios.TCSANOW, original)
         if time.monotonic() >= deadline:
             _failure("expired")
         return reply
 
-    def _exchange(self, preview: ReviewPreview, deadline: float) -> str:
-        value = {
-            "role": "checkbox",
-            "checked": preview.checked,
-            "writable": preview.writable,
-            "challenge": preview.challenge,
-        }
-        prompt = json.dumps(value) + f"\nReply CONFIRM {preview.challenge}\n> "
-        self._prompt(prompt.encode("ascii"), deadline)
+    def _read_reply(self, prompt: bytes, deadline: float) -> str:
+        self._prompt(prompt, deadline)
         response = bytearray()
         while True:
             self._wait(deadline, write=False)

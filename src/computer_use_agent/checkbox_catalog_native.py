@@ -251,6 +251,14 @@ class CheckboxCatalogNative(NativeWindowReader):
                 self.close()
                 self._safe(error)
 
+    @property
+    def remaining_seconds(self) -> float:
+        """Read the original selection lifetime without native I/O or renewal."""
+        with self._lock:
+            if self._closed or not self._published:
+                return 0.0
+            return max(0.0, self._expires - self._clock())
+
     def take(self, index: int) -> SelectedCheckboxNative:
         """Adopt exact retained objects, then release every catalog reference."""
         with self._lock:
