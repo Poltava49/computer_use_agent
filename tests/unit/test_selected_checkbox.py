@@ -275,13 +275,15 @@ def test_unexpected_error_after_effect_is_safe_and_requires_fresh_review() -> No
         assert (result.reason, result.effect) == ("mismatch", "unknown")
         assert "SECRET" not in str(result.to_dict())
         assert native.writes == 1
-        assert (await adapter.session.set_checked(req, asyncio.Event())).reason == "stale"
+        assert (
+            await adapter.session.set_checked(req, asyncio.Event())
+        ).reason == "stale"
         fresh = await request(adapter)
         assert (await adapter.session.set_checked(fresh, asyncio.Event())).reason == (
             "already_set"
         )
         assert native.writes == 1
-        with pytest.raises(OSError, match="^unknown$") as error:
+        with pytest.raises(OSError, match=r"^unknown$") as error:
             await adapter.writer.write(selected.identity, desired=True)
         assert error.value.__cause__ is None
         assert error.value.__suppress_context__
