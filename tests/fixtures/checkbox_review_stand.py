@@ -5,9 +5,11 @@ import asyncio
 import os
 import sys
 from pathlib import Path
+from unittest.mock import patch
 
 import computer_use_agent.checkbox_review_cli as cli
 from computer_use_agent.execution import Session, TargetChangedError
+from computer_use_agent.mcp_stdio import serve as original
 
 
 class Native:
@@ -50,14 +52,13 @@ async def run() -> None:
         cli._native = lambda *_args: Native(path)  # noqa: SLF001 -- CI never loads AX.
     elif mode != "real":
         raise ValueError
-    original = cli.serve
 
     async def serve(session: Session) -> None:
         path.with_suffix(".served").touch()
         await original(session)
 
-    cli.serve = serve
-    await cli.launch(int(pid), 0, (0, 0))
+    with patch.object(cli, "serve", serve):
+        await cli.launch(int(pid), 0, (0, 0))
 
 
 if __name__ == "__main__":
