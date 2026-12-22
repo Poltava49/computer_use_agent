@@ -6,6 +6,9 @@ from typing import cast
 
 _PID = 42
 _TIMEOUT = 0.1
+_SELECTED = 3
+_SIBLING = 5
+
 
 class ReadAPI:
     def __init__(self) -> None:
@@ -236,12 +239,14 @@ class FakeAPI(_CheckboxAPI):
 
     def call(self, name: str, *args: object) -> int:
         """Count exactly the selected and sibling setter entries."""
-        if name == "AXUIElementCopyAttributeValue" and self.values.get(cast("int", args[1])) == "AXValue":
+        if (
+            name == "AXUIElementCopyAttributeValue"
+            and self.values.get(cast("int", args[1])) == "AXValue"
+        ):
             self.value_reads += 1
         if name == "AXUIElementSetAttributeValue":
-            if args[0] == 3:
+            if args[0] == _SELECTED:
                 self.selected_writes += 1
-            elif args[0] == 5:
+            elif args[0] == _SIBLING:
                 self.sibling_writes += 1
         return super().call(name, *args)
-
