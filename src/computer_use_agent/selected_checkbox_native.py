@@ -4,7 +4,7 @@
 import ctypes
 import sys
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import NoReturn, Protocol, cast
 
 from computer_use_agent.execution import TargetChangedError
@@ -17,6 +17,9 @@ _MAX_CHILDREN = 16
 _MAX_DEPTH = 4
 _PID_MAX = 2_147_483_647
 _INVALID_ELEMENT = -25202
+_INCARNATION_FIELDS = 2
+_MICROSECONDS_PER_SECOND = 1_000_000
+_MIN_CHAIN = 2
 
 
 def _fail(reason: str = "unsupported") -> NoReturn:
@@ -45,6 +48,53 @@ def _validate_local(
         or (native and sys.platform != "darwin")
     ):
         _fail()
+
+
+def _validate_adoption(
+    pid: int, incarnation: tuple[int, int], app: int, chain: tuple[int, ...]
+) -> None:
+    if (
+        type(pid) is not int
+        or not 0 < pid <= _PID_MAX
+        or type(incarnation) is not tuple
+        or len(incarnation) != _INCARNATION_FIELDS
+        or any(type(value) is not int for value in incarnation)
+        or incarnation[0] <= 0
+        or not 0 <= incarnation[1] < _MICROSECONDS_PER_SECOND
+        or type(app) is not int
+        or app <= 0
+        or type(chain) is not tuple
+        or not _MIN_CHAIN <= len(chain) <= _MAX_DEPTH + 1
+        or any(type(ref) is not int or ref <= 0 for ref in chain)
+        or len(set(chain)) != len(chain)
+        or app in chain
+    ):
+        _fail()
+
+
+def _adoption_error(error: BaseException) -> NoReturn:
+    if isinstance(error, TargetChangedError):
+        reason = "target_changed"
+        raise TargetChangedError(reason) from None
+    if isinstance(error, WindowReadError) and error.reason in {
+        "denied",
+        "target_changed",
+        "unsupported",
+        "budget",
+        "timeout",
+        "closed",
+    }:
+        raise WindowReadError(error.reason) from None
+    if isinstance(error, OSError) and str(error) in {
+        "denied",
+        "unsupported",
+        "budget",
+        "target_changed",
+    }:
+        _fail(str(error))
+    if not isinstance(error, Exception):
+        raise error
+    _fail()
 
 
 class API(Protocol):
@@ -144,6 +194,51 @@ class SelectedCheckboxNative:
         except BaseException:
             self.close()
             raise
+
+    @classmethod
+    def _adopt_retained(
+        cls,
+        *,
+        pid: int,
+        incarnation: tuple[int, int],
+        app: int,
+        chain: tuple[int, ...],
+        api: API,
+    ) -> "SelectedCheckboxNative":
+        """Own and revalidate a trusted local chain without repeating selectors."""
+        _validate_adoption(pid, incarnation, app, chain)
+        self = _AdoptedCheckboxNative.__new__(_AdoptedCheckboxNative)
+        self._adopting = True
+        self._api = api
+        self._pid = pid
+        self._incarnation = incarnation
+        self._app = 0
+        self._chain = []
+        self._calls = 0
+        self._changed = self._closed = self._denied = False
+        try:
+            if not self.trusted():
+                _fail("denied")
+            if self._process() != incarnation:
+                self._target_changed()
+            self._app = api.call("CFRetain", app)
+            if not self._app:
+                _fail()
+            self._timeout(self._app)
+            for ref in chain:
+                self._retain(ref)
+                self._timeout(self._chain[-1])
+            if not self.matches():
+                _fail()
+            # Detect identity loss during role/enabled reads before publishing.
+            self._validate()
+        except BaseException as error:  # noqa: BLE001 -- release ownership even on cancellation.
+            # Cleanup must not replace the safe admission failure.
+            with suppress(Exception):
+                self.close()
+            _adoption_error(error)
+        self._adopting = False
+        return self
 
     def _target_changed(self) -> NoReturn:
         self._changed = True
@@ -426,3 +521,33 @@ class SelectedCheckboxNative:
         if self._app:
             self._api.call("CFRelease", self._app)
             self._app = 0
+
+
+class _AdoptedCheckboxNative(SelectedCheckboxNative):
+    """Preserve catalog limit failures only while validating retained adoption."""
+
+    _adopting: bool
+
+    def _process(self) -> tuple[int, int]:
+        if self._adopting:
+            return self._api.incarnation(self._pid)
+        # Once published, retain the previous permanent identity-loss behavior.
+        return super()._process()
+
+    def close(self) -> None:
+        """Attempt every owned release once, even after an unknown release effect."""
+        self._closed = True
+        references = [*reversed(self._chain)]
+        if self._app:
+            references.append(self._app)
+        # Remove ownership before FFI: an exception cannot authorize a retry.
+        self._chain.clear()
+        self._app = 0
+        failed = False
+        for reference in references:
+            try:
+                self._api.call("CFRelease", reference)
+            except Exception:  # noqa: BLE001 -- drain remaining ownership, hide diagnostics.
+                failed = True
+        if failed:
+            _fail()
