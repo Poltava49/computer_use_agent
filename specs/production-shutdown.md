@@ -68,3 +68,36 @@ Unit-тесты покрывают удержание workers и многокр�
 поведение произвольно зависшего AX вызова. Нет автоматического повторного
 exec, новой записи, платного API или перехода к другому провайдеру.
 Откат — revert отдельного PR.
+
+## Связь критериев с проверками
+
+- AC-01: test_cli_lifecycle.py проверяет два SIGTERM, повторную прямую
+  отмену, ошибку cleanup, ошибку регистрации и восстановление handler.
+- AC-02: test_picker_input.py теперь проверяет общий production module:
+  UTF-8/EOF, сохранность исходного fd, повторную отмену, acquisition handoff,
+  отказ connect и запрет положительной квитанции при живом fd или ошибке fstat.
+  test_stdio_input.py добавляет regular file, devnull, отмену и длинную строку.
+- AC-03/AC-07: test_entrypoint_shutdown имеет 12 вариантов: шесть настоящих
+  main с EOF или SIGTERM. SDK-клиент удерживает открытый stdin до wait.
+  Выбранный fake AX PID совпадает с удерживаемым dummy-процессом теста.
+- AC-04: test_sigterm_interrupts_prompt проверяет PICK и CONFIRM:
+  пустой stdout, ноль записей, termios восстановлен, exit143 за 2 секунды.
+- AC-05: test_sigterm_retains_initializing_worker и write_gate сохраняют
+  worker до снятия gate после двух сигналов. Нет ранней квитанции и повтора.
+- AC-06: cleanup_gate сохраняет очистку после второго SIGTERM.
+  cleanup_error и SIGKILL не создают .closed. Serving проверяет число
+  наблюдавшихся fd, EBADF, refs0, внешний счётчик одной записи и живой
+  dummy-процесс. macos_cli закрывает только свой отдельный child.
+
+## Локальная приёмка
+
+На runtime commit 77c39037067dd57005f4c53abc26f753ea64a6d1 выполнен
+make check: 590 unit + 79 integration = 669 passed, coverage 90,98%.
+После точечного усиления внешних счётчиков повторно прошли lint и types.
+Ruff, rumdl, strict mypy, Bandit и pip-audit прошли. Независимые runtime
+и process-regression ревью приняты. Делегированные блоки проверены главным
+агентом. Регрессия с исходниками main воспроизвела exit -15 вместо 143
+при SIGTERM с открытым stdin; на исправленной версии этот тест прошёл.
+
+Рабочий стол, рабочие данные и модели в этом этапе не использовались.
+Docker и quality точного итогового HEAD обязательны до слияния.
