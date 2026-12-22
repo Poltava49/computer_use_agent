@@ -354,3 +354,32 @@ def test_disabled_and_readonly_never_write() -> None:
         native.set_value(desired=True)
     assert not api.writes
     native.close()
+
+
+@pytest.mark.parametrize("value", [2, -1, 0.0, 1.0, "private"])
+def test_write_rejects_nonbinary_current_value(value: object) -> None:
+    api = FakeAPI()
+    native = SelectedCheckboxNative(42, 0, (0, 0), consent=True, api=api)
+    api.attrs[3, "AXValue"] = value
+    with pytest.raises(OSError, match="unsupported"):
+        native.set_value(desired=True)
+    assert not api.writes
+    native.close()
+    assert not any(api.refs.values())
+
+
+def test_write_rejects_failed_number_conversion() -> None:
+    class FailedConversionAPI(FakeAPI):
+        def call(self, name: str, *args: object) -> int:
+            if name == "CFNumberGetValue":
+                return 0
+            return super().call(name, *args)
+
+    api = FailedConversionAPI()
+    native = SelectedCheckboxNative(42, 0, (0, 0), consent=True, api=api)
+    api.attrs[3, "AXValue"] = 1
+    with pytest.raises(OSError, match="unsupported"):
+        native.set_value(desired=False)
+    assert not api.writes
+    native.close()
+    assert not any(api.refs.values())
