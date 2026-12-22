@@ -1,8 +1,7 @@
 # Copyright 2026 Computer Use Agent contributors
 import runpy
-from collections.abc import Callable
 from pathlib import Path
-from typing import Protocol, cast
+from typing import TYPE_CHECKING, Protocol, cast
 
 import pytest
 
@@ -12,6 +11,10 @@ from computer_use_agent.checkbox_catalog_native import (
 )
 from computer_use_agent.selected_checkbox_native import API
 from computer_use_agent.window_contracts import WindowReadError
+
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class Fake(API, Protocol):
@@ -53,7 +56,7 @@ def test_full_catalog_take_owns_exact_target() -> None:
     target.set_value(desired=True)
     assert api.checked
     assert not api.sibling_checked
-    assert api.writes == 1
+    assert int(api.writes) == 1
     target.close()
     assert not any(api.refs.values())
 
@@ -200,7 +203,9 @@ def test_close_drains_after_release_failure(monkeypatch: pytest.MonkeyPatch) -> 
     catalog.close()
 
 
-def test_scan_deadline_checked_after_temporary_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scan_deadline_checked_after_temporary_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     now = [0.0]
     api = fake()
     catalog = CheckboxCatalogNative(42, 0, consent=True, api=api, clock=lambda: now[0])
@@ -216,7 +221,9 @@ def test_scan_deadline_checked_after_temporary_cleanup(monkeypatch: pytest.Monke
     assert not any(api.refs.values())
 
 
-def test_take_ttl_checked_after_catalog_cleanup(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_take_ttl_checked_after_catalog_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     now = [0.0]
     api = fake()
     catalog = CheckboxCatalogNative(42, 0, consent=True, api=api, clock=lambda: now[0])
@@ -236,7 +243,8 @@ def test_take_ttl_checked_after_catalog_cleanup(monkeypatch: pytest.MonkeyPatch)
 
 @pytest.mark.parametrize("kind", ["process", "window"])
 def test_target_change_in_last_chain_validation_rejects(
-    kind: str, monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     api = fake()
     catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
@@ -245,7 +253,11 @@ def test_target_change_in_last_chain_validation_rejects(
 
     def call(name: str, *args: object) -> int:
         result = original(name, *args)
-        if name == "AXUIElementCopyAttributeValue" and args[0] == 5 and api.values[cast("int", args[1])] == "AXWindow":
+        if (
+            name == "AXUIElementCopyAttributeValue"
+            and args[0] == 5
+            and api.values[cast("int", args[1])] == "AXWindow"
+        ):
             reads[0] += 1
             if reads[0] == 2:
                 if kind == "process":
@@ -258,7 +270,112 @@ def test_target_change_in_last_chain_validation_rejects(
     with pytest.raises(WindowReadError, match="target_changed"):
         catalog.scan()
     assert not any(api.refs.values())
+
+
+def test_inherited_read_is_refused() -> None:
+    api = fake()
     other = CheckboxCatalogNative(42, 0, consent=True, api=api)
     with pytest.raises(WindowReadError):
         other.read()
+    assert not any(api.refs.values())
+
+
+def test_temporary_cleanup_failure_drains_catalog(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = fake()
+    catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
+    clear = cast("Callable[[], None]", getattr(catalog, "_clear_temps"))
+    original = api.call
+    armed, failed = [False], [False]
+
+    def call(name: str, *args: object) -> int:
+        result = original(name, *args)
+        if name == "CFRelease" and armed[0] and not failed[0]:
+            failed[0] = True
+            message = "PRIVATE_TEMP_RELEASE"
+            raise RuntimeError(message)
+        return result
+
+    def cleanup() -> None:
+        armed[0] = True
+        clear()
+
+    monkeypatch.setattr(api, "call", call)
+    monkeypatch.setattr(catalog, "_clear_temps", cleanup)
+    with pytest.raises(WindowReadError, match="unsupported"):
+        catalog.scan()
+    assert not any(api.refs.values())
+    catalog.close()
+
+
+def test_partial_retain_capture_is_released(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = fake()
+    catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
+    original = api.call
+    retains = [0]
+
+    def call(name: str, *args: object) -> int:
+        if name == "CFRetain" and args[0] == 3:
+            retains[0] += 1
+            if retains[0] == 2:
+                return 0
+        return original(name, *args)
+
+    monkeypatch.setattr(api, "call", call)
+    with pytest.raises(WindowReadError, match="unsupported"):
+        catalog.scan()
+    assert not any(api.refs.values())
+
+
+def test_array_release_failure_also_releases_attribute_key(monkeypatch: pytest.MonkeyPatch) -> None:
+    api = fake()
+    catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
+    original = api.call
+    failed = [False]
+
+    def call(name: str, *args: object) -> int:
+        result = original(name, *args)
+        if name == "CFRelease" and isinstance(api.values[cast("int", args[0])], list) and not failed[0]:
+            failed[0] = True
+            message = "PRIVATE_ARRAY_RELEASE"
+            raise RuntimeError(message)
+        return result
+
+    monkeypatch.setattr(api, "call", call)
+    with pytest.raises(WindowReadError, match="unsupported"):
+        catalog.scan()
+    assert not any(api.refs.values())
+
+
+def test_scan_does_not_reset_constructor_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = fake()
+    catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
+    before = len([name for name, _ in api.calls if name.startswith("AXUIElement")])
+    monkeypatch.setattr("computer_use_agent.checkbox_catalog_native._MAX_CALLS", 1)
+    with pytest.raises(WindowReadError, match="budget"):
+        catalog.scan()
+    after = len([name for name, _ in api.calls if name.startswith("AXUIElement")])
+    assert before == after
+    assert not any(api.refs.values())
+
+
+@pytest.mark.parametrize(
+    ("index", "enabled"), [(True, True), (-1, True), (8, True), (0, 1)]
+)
+def test_entry_is_strict(index: int, enabled: object) -> None:
+    with pytest.raises(WindowReadError, match="unsupported"):
+        CatalogEntry(index, enabled)  # type: ignore[arg-type]
+
+
+def test_field_subtree_is_never_traversed() -> None:
+    api = fake()
+    api.attrs[3, "AXRole"] = "AXSecureTextField"
+    api.attrs[3, "AXChildren"] = [2]
+    catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
+    assert catalog.scan() == (CatalogEntry(0, enabled=True),)
+    assert not api.value_reads
+    catalog.close()
     assert not any(api.refs.values())
