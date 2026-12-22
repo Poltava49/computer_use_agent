@@ -102,3 +102,44 @@ WINDOWS, CLOSED. Ошибка отзывает каталог; после CLOSED
 Действительная цель определяется incarnation и удерживаемым AX объектом,
 а не текстом или порядком. Потеря цели не запускает поиск замены.
 Откат — revert отдельного PR.
+
+## Связь с проверками
+
+- AC-01/AC-06: test_window_picker_cli.py проверяет строгие APP/WINDOW,
+  экранирование ESC/bidi, новый challenge, порядок confirm/take/serve,
+  отказ без TTY и запрет внешнего PID. Используется прежний Terminal._ask.
+- AC-02/AC-03: test_window_discovery.py проверяет реальные объявления
+  публичного ABI через fake CDLL, flags/keys, типы CF, bounds, layer/self
+  filter, dedup, missing labels и ограниченное UTF-16 декодирование.
+- AC-04/AC-05/AC-07: test_window_catalog.py проверяет incarnation,
+  роли/PID/duplicate, reorder/replace, TTL до/после adoption и cleanup,
+  partial CFRetain, два вида отказа CFRelease, fallback и строгие типы.
+- AC-08/AC-09: CLI unit сохраняет результат take при повторной отмене,
+  закрывает независимые owner/catalog/TTY при ошибках. WindowSession.close
+  сохраняет прежний контракт: ошибка reader становится internal_error.
+  Новый constructor regression сначала воспроизвёл утечку app/window
+  при ошибке final temporary release. Перенос _clear_temps внутрь try
+  направил отказ в существующий close; после исправления все refs равны0.
+- AC-10: test_window_picker_stdio.py запускает настоящий main с native
+  и private TTY seams. Initialize отправлен до APP и остаётся незавершённым
+  до CONFIRM. 13 процессных вариантов охватывают EOF/SIGTERM, reorder,
+  неверные команды, replacement/PID reuse, SIGTERM на каждой фазе и
+  cleanup_error. Последний требует owners_closed=false и отсутствия .closed.
+  Проверяются readonly tools, свежие ID, отсутствие SECRET в MCP/stderr,
+  структура именно удержанного окна, ноль записей, fd count/EBADF,
+  refs0, termios и живой выбранный dummy-процесс.
+
+## Ревью и ограничения проверки
+
+Независимые runtime и process ревью приняты. Найденные крайние случаи
+освобождения attribute key и app/window при ошибке constructor cleanup
+исправлены с регрессионными тестами без ослабления контрактов.
+Один ранний параллельный SIGTERM-прогон не принят. Полная диагностика
+не сохранилась, причина не установлена. Отдельный повтор, восемь изолированных
+повторов и полный независимый набор 37 случаев прошли. Сроки и assertions
+не менялись. Этот факт сохранён в PR как ограничение диагностики.
+
+Настоящий CG/AX запуск нового picker не выполнялся. Приложения пользователя,
+их метаданные и модели в разработке этого этапа не использовались.
+Переносимые тесты не заменяют нативную приёмку. До слияния обязательны
+make check, изолированный Docker и quality точного итогового HEAD.
