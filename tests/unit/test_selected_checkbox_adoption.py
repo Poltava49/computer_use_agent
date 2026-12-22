@@ -417,3 +417,45 @@ def test_catalog_api_limit_is_preserved_and_owned_refs_released(reason: str) -> 
         adopt(api)
     assert error.value.reason == reason
     borrowed_refs_preserved(api)
+
+
+@pytest.mark.parametrize("reason", ["timeout", "budget", "denied", "closed", "unsupported"])
+@pytest.mark.parametrize("failure_call", [1, 2, 3])
+def test_adoption_incarnation_error_preserves_reason_and_refs(
+    reason: str, failure_call: int
+) -> None:
+    class LimitedProcessAPI(AdoptionAPI):
+        def incarnation(self, pid: int) -> tuple[int, int]:
+            value = super().incarnation(pid)
+            if self.incarnation_calls == failure_call:
+                raise WindowReadError(reason)
+            return value
+
+    api = LimitedProcessAPI()
+    with pytest.raises(WindowReadError) as error:
+        adopt(api)
+    assert error.value.reason == reason
+    borrowed_refs_preserved(api)
+    assert api.writes == 0
+
+
+def test_adopted_process_error_after_publication_keeps_previous_revocation_semantics() -> None:
+    class ProcessAPI(AdoptionAPI):
+        fail = False
+
+        def incarnation(self, pid: int) -> tuple[int, int]:
+            if self.fail:
+                reason = "unsupported"
+                raise WindowReadError(reason)
+            return super().incarnation(pid)
+
+    api = ProcessAPI()
+    native = adopt(api)
+    api.fail = True
+    with pytest.raises(TargetChangedError, match="target_changed"):
+        native.matches()
+    api.fail = False
+    with pytest.raises(TargetChangedError, match="target_changed"):
+        native.matches()
+    native.close()
+    borrowed_refs_preserved(api)
