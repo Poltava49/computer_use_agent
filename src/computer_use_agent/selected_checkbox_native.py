@@ -398,6 +398,12 @@ class SelectedCheckboxNative:
             self._validate()
             if not self._supported():
                 _fail()
+            with self._copy(self._chain[-1], "AXValue") as current:
+                if self._decode(current) is None:
+                    _fail()
+            self._validate()
+            if not self._supported():
+                _fail()
             if self._calls >= _MAX_CALLS:
                 _fail("budget")
             self._calls += 1
