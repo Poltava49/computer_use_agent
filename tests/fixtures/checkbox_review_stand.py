@@ -6,8 +6,8 @@ import os
 import sys
 from pathlib import Path
 
-from computer_use_agent import checkbox_review_cli as cli
-from computer_use_agent.execution import TargetChangedError
+import computer_use_agent.checkbox_review_cli as cli
+from computer_use_agent.execution import Session, TargetChangedError
 
 
 class Native:
@@ -21,7 +21,8 @@ class Native:
 
     def matches(self) -> bool:
         if self.path.with_suffix(".changed").exists():
-            raise TargetChangedError("SECRET-PRIVATE-UI")
+            message = "SECRET-PRIVATE-UI"
+            raise TargetChangedError(message)
         return True
 
     def read_value(self) -> bool:
@@ -51,11 +52,11 @@ async def run() -> None:
         raise ValueError
     original = cli.serve
 
-    async def serve(session: cli.SelectedCheckboxSession) -> None:
+    async def serve(session: Session) -> None:
         path.with_suffix(".served").touch()
-        await original(session)  # type: ignore[arg-type] -- corrected when CLI API settles.
+        await original(session)
 
-    cli.serve = serve  # type: ignore[assignment] -- fixture intercepts only serving marker.
+    cli.serve = serve
     await cli.launch(int(pid), 0, (0, 0))
 
 
