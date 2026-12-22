@@ -19,6 +19,16 @@ _STAND = Path(__file__).parents[1] / "fixtures" / "checkbox_review_stand.py"
 _MAX_PROMPT = 4096
 
 
+def terminal_configuration(fd: int) -> list[object]:
+    settings = termios.tcgetattr(fd)
+    if sys.platform == "darwin":
+        # Darwin tty.c sets PENDIN internally when ICANON is restored and
+        # preserves it across tcsetattr. It is queue state, not a setting.
+        # https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/tty.c
+        settings[3] &= ~termios.PENDIN
+    return settings
+
+
 def prompt(master: int) -> bytes:
     raw = bytearray()
     deadline = time.monotonic() + 5
@@ -41,7 +51,7 @@ def prompt(master: int) -> bytes:
 def test_sdk_waits_for_local_confirmation_then_writes_once(tmp_path: Path) -> None:
     async def run() -> None:
         master, slave = pty.openpty()
-        original_terminal = termios.tcgetattr(slave)
+        original_terminal = terminal_configuration(slave)
         path = tmp_path / "count"
         parameters = StdioServerParameters(
             command=sys.executable,
@@ -62,7 +72,7 @@ def test_sdk_waits_for_local_confirmation_then_writes_once(tmp_path: Path) -> No
                     assert not initializing.done()
                     os.write(master, reply + b"\n")
                     await initializing
-                    assert termios.tcgetattr(slave) == original_terminal
+                    assert terminal_configuration(slave) == original_terminal
                     tools = await session.list_tools()
                     assert [t.name for t in tools.tools] == ["observe", "set_checked"]
 
@@ -116,7 +126,7 @@ def test_sdk_waits_for_local_confirmation_then_writes_once(tmp_path: Path) -> No
 def test_no_mcp_or_writes_after_failed_confirmation(tmp_path: Path, mode: str) -> None:
     async def run() -> None:
         master, slave = pty.openpty()
-        original_terminal = termios.tcgetattr(slave)
+        original_terminal = terminal_configuration(slave)
         path = tmp_path / "count"
         process: asyncio.subprocess.Process | None = None
         try:
@@ -150,7 +160,7 @@ def test_no_mcp_or_writes_after_failed_confirmation(tmp_path: Path, mode: str) -
                 assert not path.exists()
                 assert not path.with_suffix(".served").exists()
                 assert path.with_suffix(".closed").is_file()
-                assert termios.tcgetattr(slave) == original_terminal
+                assert terminal_configuration(slave) == original_terminal
         finally:
             if process is not None and process.returncode is None:
                 process.kill()
