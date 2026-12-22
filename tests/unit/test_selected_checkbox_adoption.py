@@ -5,10 +5,10 @@ from typing import cast
 import pytest
 
 from computer_use_agent.execution import TargetChangedError
-from computer_use_agent.window_contracts import WindowReadError
 from computer_use_agent.selected_checkbox_native import (
     SelectedCheckboxNative,
 )
+from computer_use_agent.window_contracts import WindowReadError
 
 _PID = 42
 _TIMEOUT = 0.1
