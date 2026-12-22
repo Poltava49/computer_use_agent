@@ -18,6 +18,7 @@ from computer_use_agent.window_picker_contracts import Application, PickerEntry
 _COUNT = 2
 _SELECTED = 2
 _REMAINING = 23.0
+_UNSELECTED_WINDOW = 6
 
 
 def api() -> "FakeAPI":
@@ -306,3 +307,29 @@ def test_empty_and_long_window_titles_use_bounded_fallback() -> None:
     entries = catalog.select_app(0)
     assert entries == (PickerEntry(0, "Window 1"), PickerEntry(1, "x" * 64))
     catalog.close()
+
+
+def test_constructor_temp_cleanup_failure_releases_app_and_window(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    boundary = api()
+    original = boundary.call
+    failed: list[object] = []
+
+    def call(name: str, *args: object) -> int:
+        value = original(name, *args)
+        if (
+            name == "CFRelease"
+            and args[0] == _UNSELECTED_WINDOW
+            and boundary.refs[_UNSELECTED_WINDOW] == 0
+            and not failed
+        ):
+            failed.append(args[0])
+            raise OSError
+        return value
+
+    monkeypatch.setattr(boundary, "call", call)
+    with pytest.raises(WindowReadError):
+        NativeWindowReader(42, 0, consent=True, api=boundary)
+    assert failed
+    assert all(value == 0 for value in boundary.refs.values())

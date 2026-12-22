@@ -186,11 +186,10 @@ class NativeWindowReader:
             self._temps.remove(self._window)
             self._timeout(self._window)
             self._validate()
+            self._clear_temps()
         except BaseException:
             self.close()
             raise
-        finally:
-            self._clear_temps()
 
     @classmethod
     def _adopt_retained(
