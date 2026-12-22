@@ -109,7 +109,7 @@ def test_sdk_waits_for_local_confirmation_then_writes_once(tmp_path: Path) -> No
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("mode", ["declined", "changed"])
+@pytest.mark.parametrize("mode", ["declined", "changed", "extra_line", "extra_tail"])
 def test_no_mcp_or_writes_after_failed_confirmation(tmp_path: Path, mode: str) -> None:
     async def run() -> None:
         master, slave = pty.openpty()
@@ -131,9 +131,14 @@ def test_no_mcp_or_writes_after_failed_confirmation(tmp_path: Path, mode: str) -
                 reply = await asyncio.to_thread(prompt, master)
                 if mode == "changed":
                     path.with_suffix(".changed").touch()
-                else:
+                elif mode == "declined":
                     reply = b"NO"
-                os.write(master, reply + b"\n")
+                payload = reply + b"\n"
+                if mode == "extra_line":
+                    payload += b"EXTRA\n"
+                elif mode == "extra_tail":
+                    payload += b"EXTRA"
+                os.write(master, payload)
                 out, errors = await process.communicate()
                 assert process.returncode == 1
                 assert out == b""
