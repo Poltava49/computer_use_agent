@@ -50,6 +50,13 @@ class Native:
         self.closes += 1
 
 
+def attempt(review: CheckboxReview, challenge: str | None) -> None:
+    if challenge is None:
+        review.preview()
+    else:
+        review.confirm(f"CONFIRM {challenge}")
+
+
 def test_preview_and_same_native_handoff() -> None:
     native, clock = Native(), Clock()
     review = CheckboxReview(native, clock=clock)
@@ -73,7 +80,9 @@ def test_preview_and_same_native_handoff() -> None:
     assert native.closes == 1
 
 
-@pytest.mark.parametrize("reply", ["", "NO", "CONFIRM foreign", "CONFIRM {id} ", "CONFIRM {id}\n"])
+@pytest.mark.parametrize(
+    "reply", ["", "NO", "CONFIRM foreign", "CONFIRM {id} ", "CONFIRM {id}\n"]
+)
 def test_one_reply_declines_and_closes(reply: str) -> None:
     native = Native()
     review = CheckboxReview(native)
@@ -101,10 +110,7 @@ def test_native_exceptions_are_sanitized(stage: str, operation: str) -> None:
 
     native.hook = fail
     with pytest.raises(ReviewError) as error:
-        if preview is None:
-            review.preview()
-        else:
-            review.confirm(f"CONFIRM {preview.challenge}")
+        attempt(review, preview.challenge if preview is not None else None)
     assert error.value.reason == "unsupported"
     assert "SECRET" not in str(error.value)
     assert error.value.__suppress_context__
@@ -114,7 +120,16 @@ def test_native_exceptions_are_sanitized(stage: str, operation: str) -> None:
 
 
 @pytest.mark.parametrize("stage", ["preview", "confirm"])
-@pytest.mark.parametrize(("fault", "reason"), [("permission", "denied"), ("match", "unsupported"), ("writable", "unsupported"), ("value", "unsupported"), ("identity", "target_changed")])
+@pytest.mark.parametrize(
+    ("fault", "reason"),
+    [
+        ("permission", "denied"),
+        ("match", "unsupported"),
+        ("writable", "unsupported"),
+        ("value", "unsupported"),
+        ("identity", "target_changed"),
+    ],
+)
 def test_read_admission_failures(stage: str, fault: str, reason: str) -> None:
     native = Native()
     review = CheckboxReview(native)
@@ -122,16 +137,15 @@ def test_read_admission_failures(stage: str, fault: str, reason: str) -> None:
     if fault == "value":
         native.value = 1
     elif fault == "identity":
+
         def changed(_name: str) -> None:
             raise TargetChangedError
+
         native.hook = changed
     else:
         setattr(native, fault, False)
     with pytest.raises(ReviewError) as error:
-        if preview is None:
-            review.preview()
-        else:
-            review.confirm(f"CONFIRM {preview.challenge}")
+        attempt(review, preview.challenge if preview is not None else None)
     assert error.value.reason == reason
     assert native.closes == 1
     assert native.writes == 0
@@ -159,10 +173,7 @@ def test_expiry_counts_native_time_and_exact_boundary(stage: str) -> None:
 
     native.hook = consume
     with pytest.raises(ReviewError, match="expired"):
-        if preview is None:
-            review.preview()
-        else:
-            review.confirm(f"CONFIRM {preview.challenge}")
+        attempt(review, preview.challenge if preview is not None else None)
     assert native.closes == 1
     assert review.remaining_seconds == 0
 
@@ -190,3 +201,77 @@ def test_foreign_challenge_never_creates_write_selection() -> None:
         review.confirm(f"CONFIRM {uuid4()}")
     assert native.closes == 1
     assert native.writes == 0
+
+
+def test_preview_never_constructs_write_selection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from computer_use_agent import checkbox_review  # noqa: PLC0415 -- boundary spy.
+
+    def forbidden(*_args: object, **_kwargs: object) -> None:
+        message = "write_selection_before_consent"
+        raise AssertionError(message)
+
+    monkeypatch.setattr(checkbox_review, "SelectedCheckboxSelection", forbidden)
+    native = Native()
+    review = CheckboxReview(native)
+    review.preview()
+    review.close()
+    assert native.writes == 0
+    assert native.closes == 1
+
+
+@pytest.mark.parametrize(
+    ("fault", "reason"), [("permission", "denied"), ("match", "unsupported")]
+)
+def test_post_read_identity_and_permission_checks(fault: str, reason: str) -> None:
+    native = Native()
+
+    def change(name: str) -> None:
+        if name == "read_value":
+            setattr(native, fault, False)
+
+    native.hook = change
+    review = CheckboxReview(native)
+    with pytest.raises(ReviewError) as error:
+        review.preview()
+    assert error.value.reason == reason
+    assert native.closes == 1
+    assert native.writes == 0
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, 1.0, "true"])
+def test_only_strict_boolean_is_published(value: object) -> None:
+    native = Native()
+    native.value = value
+    review = CheckboxReview(native)
+    with pytest.raises(ReviewError, match="unsupported"):
+        review.preview()
+    assert native.closes == 1
+
+
+def test_cleanup_error_is_safe_and_not_retried() -> None:
+    class FailingNative(Native):
+        def close(self) -> None:
+            super().close()
+            message = "SECRET"
+            raise RuntimeError(message)
+
+    native = FailingNative()
+    review = CheckboxReview(native)
+    with pytest.raises(ReviewError, match="unsupported") as error:
+        review.close()
+    assert "SECRET" not in str(error.value)
+    review.close()
+    assert native.closes == 1
+
+
+def test_confirm_without_preview_and_invalid_error_reason() -> None:
+    native = Native()
+    review = CheckboxReview(native)
+    with pytest.raises(ReviewError, match="closed"):
+        review.confirm("CONFIRM unused")
+    review.close()
+    assert native.closes == 1
+    with pytest.raises(ValueError, match="invalid_review_reason"):
+        ReviewError("SECRET")
