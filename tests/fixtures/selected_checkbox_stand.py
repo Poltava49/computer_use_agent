@@ -6,13 +6,12 @@ import sys
 import time
 from pathlib import Path
 
+from computer_use_agent.execution import TargetChangedError
+from computer_use_agent.mcp_stdio import serve
 from computer_use_agent.selected_checkbox import (
     SelectedCheckboxSelection,
     SelectedCheckboxSession,
 )
-
-from computer_use_agent.execution import TargetChangedError
-from computer_use_agent.mcp_stdio import serve
 
 _MARKER = "SECRET-TITLE-PATH-NEIGHBOR"
 
@@ -22,18 +21,16 @@ class Native:
         self.path, self.mode = path, mode
         self.checked = False
         self.writes = 0
-        self.reads = 0
 
     def trusted(self) -> bool:
         return self.mode != "denied"
 
     def matches(self) -> bool:
-        if self.mode == "changed" and self.reads:
+        if self.mode == "changed" and self.path.with_suffix(".changed").exists():
             raise TargetChangedError(_MARKER)
         return True
 
     def read_value(self) -> object:
-        self.reads += 1
         if self.mode == "unexpected":
             raise RuntimeError(_MARKER)
         if self.mode == "error":

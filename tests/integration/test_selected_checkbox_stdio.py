@@ -204,6 +204,7 @@ def test_target_changed_is_t05_before_write(tmp_path: Path) -> None:
         path = tmp_path / "count"
         async with client(path, "changed") as session:
             observed = await call(session, "observe", {})
+            await asyncio.to_thread(path.with_suffix(".changed").touch)
             request = {key: observed[key] for key in ("snapshot_id", "element_id")}
             request["desired"] = True
             result = await call(session, "set_checked", request)
