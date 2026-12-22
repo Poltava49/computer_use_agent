@@ -223,13 +223,17 @@ def test_generic_native_error_keeps_existing_outcomes() -> None:
 
     async def run() -> None:
         native = FailingNative()
-        adapter = SelectedCheckboxSession(SelectedCheckboxSelection(native, consent=True))
+        adapter = SelectedCheckboxSession(
+            SelectedCheckboxSelection(native, consent=True)
+        )
         req = await request(adapter)
         native.fail_after = True
         result = await adapter.session.set_checked(req, asyncio.Event())
         assert (result.reason, result.effect) == ("unsupported", "not_sent")
         native.fail_after = False
-        result = await adapter.session.set_checked(await request(adapter), asyncio.Event())
+        result = await adapter.session.set_checked(
+            await request(adapter), asyncio.Event()
+        )
         assert (result.reason, result.effect) == ("mismatch", "unknown")
         assert native.writes == 1
         await adapter.close()
@@ -250,6 +254,37 @@ def test_settable_identity_loss_revokes_and_never_writes() -> None:
             await adapter.writer.write(selected.identity, desired=True)
         assert not selected.allowed()
         assert native.writes == 0
+        await adapter.close()
+
+    asyncio.run(run())
+
+
+def test_unexpected_error_after_effect_is_safe_and_requires_fresh_review() -> None:
+    class UnexpectedNative(Native):
+        def set_value(self, *, desired: bool) -> None:
+            super().set_value(desired=desired)
+            message = "SECRET"
+            raise RuntimeError(message)
+
+    async def run() -> None:
+        native = UnexpectedNative()
+        selected = SelectedCheckboxSelection(native, consent=True)
+        adapter = SelectedCheckboxSession(selected)
+        req = await request(adapter)
+        result = await adapter.session.set_checked(req, asyncio.Event())
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        assert "SECRET" not in str(result.to_dict())
+        assert native.writes == 1
+        assert (await adapter.session.set_checked(req, asyncio.Event())).reason == "stale"
+        fresh = await request(adapter)
+        assert (await adapter.session.set_checked(fresh, asyncio.Event())).reason == (
+            "already_set"
+        )
+        assert native.writes == 1
+        with pytest.raises(OSError, match="^unknown$") as error:
+            await adapter.writer.write(selected.identity, desired=True)
+        assert error.value.__cause__ is None
+        assert error.value.__suppress_context__
         await adapter.close()
 
     asyncio.run(run())
