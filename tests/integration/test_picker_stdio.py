@@ -36,12 +36,16 @@ def prompt(master: int, *, confirmation: bool = False) -> bytes:
     deadline = time.monotonic() + 5
     raw = bytearray()
     while time.monotonic() < deadline:
-        ready, _, _ = select.select([master], [], [], max(0, deadline - time.monotonic()))
+        ready, _, _ = select.select(
+            [master], [], [], max(0, deadline - time.monotonic())
+        )
         assert ready
         raw.extend(os.read(master, 2048))
-        assert len(raw) < _MAX_PROMPT and b"SECRET" not in raw
+        assert len(raw) < _MAX_PROMPT
+        assert b"SECRET" not in raw
         if not confirmation and b"Reply PICK N" in raw:
-            assert b'"index": 0' in raw and b'"index": 1' in raw
+            assert b'"index": 0' in raw
+            assert b'"index": 1' in raw
             return b"PICK 0"
         match = re.search(rb"CONFIRM ([0-9a-f-]{36})", raw)
         if confirmation and match:
@@ -58,21 +62,31 @@ def wait_file(path: Path) -> None:
 
 @pytest.mark.parametrize("mutation", ["normal", "reorder"])
 def test_real_picker_sdk_pipeline(tmp_path: Path, mutation: str) -> None:
-    check = cast("Callable[[ClientSession], Awaitable[None]]", runpy.run_path(
-        str(_TESTS / "manual" / "selected_checkbox_smoke.py")
-    )["check"])
+    check = cast(
+        "Callable[[ClientSession], Awaitable[None]]",
+        runpy.run_path(str(_TESTS / "manual" / "selected_checkbox_smoke.py"))["check"],
+    )
 
     async def run() -> None:
         master, slave = pty.openpty()
         original = settings(slave)
         path = tmp_path / "count"
-        parameters = StdioServerParameters(command=sys.executable, args=[
-            str(_STAND), os.ttyname(slave), str(path), "fake", "42", mutation,
-        ])
+        parameters = StdioServerParameters(
+            command=sys.executable,
+            args=[
+                str(_STAND),
+                os.ttyname(slave),
+                str(path),
+                "fake",
+                "42",
+                mutation,
+            ],
+        )
         try:
             with path.with_suffix(".stderr").open("w+") as errors:
                 async with (
-                    asyncio.timeout(15), stdio_client(parameters, errlog=errors) as (reader, writer),
+                    asyncio.timeout(15),
+                    stdio_client(parameters, errlog=errors) as (reader, writer),
                     ClientSession(reader, writer) as session,
                 ):
                     reply = await asyncio.to_thread(prompt, master)
@@ -85,7 +99,10 @@ def test_real_picker_sdk_pipeline(tmp_path: Path, mutation: str) -> None:
                     assert settings(slave) == original
                 errors.seek(0)
                 assert "SECRET" not in errors.read()
-            assert json.loads(path.read_text()) == {"selected_writes": 1, "sibling_writes": 0}
+            assert json.loads(path.read_text()) == {
+                "selected_writes": 1,
+                "sibling_writes": 0,
+            }
             assert path.with_suffix(".closed").is_file()
         finally:
             os.close(master)
@@ -94,8 +111,12 @@ def test_real_picker_sdk_pipeline(tmp_path: Path, mutation: str) -> None:
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("mutation", ["invalid", "extra_line", "extra_tail", "confirm", "replace", "queued"])
-def test_picker_rejects_without_serving_or_writing(tmp_path: Path, mutation: str) -> None:
+@pytest.mark.parametrize(
+    "mutation", ["invalid", "extra_line", "extra_tail", "confirm", "replace", "queued"]
+)
+def test_picker_rejects_without_serving_or_writing(
+    tmp_path: Path, mutation: str
+) -> None:
     async def run() -> None:
         master, slave = pty.openpty()
         original = settings(slave)
@@ -104,8 +125,16 @@ def test_picker_rejects_without_serving_or_writing(tmp_path: Path, mutation: str
         try:
             async with asyncio.timeout(15):
                 process = await asyncio.create_subprocess_exec(
-                    sys.executable, str(_STAND), os.ttyname(slave), str(path), "fake", "42", mutation,
-                    stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+                    sys.executable,
+                    str(_STAND),
+                    os.ttyname(slave),
+                    str(path),
+                    "fake",
+                    "42",
+                    mutation,
+                    stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
                 )
                 reply = await asyncio.to_thread(prompt, master)
                 payload = b"PICK 00\n" if mutation == "invalid" else reply + b"\n"
@@ -123,10 +152,14 @@ def test_picker_rejects_without_serving_or_writing(tmp_path: Path, mutation: str
                     path.with_suffix(".release").touch()
                 out, errors = await process.communicate()
                 assert process.returncode == 1
-                assert out == b"" and errors == b"picker_stand_failed\n"
+                assert out == b""
+                assert errors == b"picker_stand_failed\n"
                 assert not path.with_suffix(".served").exists()
                 assert path.with_suffix(".closed").is_file()
-                assert json.loads(path.read_text()) == {"selected_writes": 0, "sibling_writes": 0}
+                assert json.loads(path.read_text()) == {
+                    "selected_writes": 0,
+                    "sibling_writes": 0,
+                }
                 assert settings(slave) == original
         finally:
             if process is not None and process.returncode is None:

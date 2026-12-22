@@ -1,6 +1,7 @@
 # Copyright 2026 Computer Use Agent contributors
 import os
 import select
+import sys
 import termios
 import threading
 from typing import cast
@@ -52,8 +53,9 @@ def run_exchange(
                 result = error
         restored = termios.tcgetattr(slave)
         # Darwin may set PENDIN, a kernel retyping status, after ICANON changes.
-        restored[3] &= ~termios.PENDIN
-        original[3] &= ~termios.PENDIN
+        if sys.platform == "darwin":
+            restored[3] &= ~termios.PENDIN
+            original[3] &= ~termios.PENDIN
         assert restored == original
         thread.join(1)
         assert not thread.is_alive()
