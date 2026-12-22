@@ -76,3 +76,32 @@
 Без подписей список не доказывает смысл флажка. Нужен controlling TTY.
 AX не даёт атомарный check-and-set. Снимки read-only дерева и его UUID
 не становятся действиями. Совместимость рабочих приложений не подтверждена.
+
+## Результаты приёмки
+
+2026-12-22: make check прошёл. 533 unit + 48 integration = 581 passed,
+покрытие runtime с ветвлениями 90,88%. Ruff, rumdl, strict mypy,
+Bandit и pip-audit прошли. Независимые ревью Terminal, CLI, TTL,
+ownership и сквозного стенда приняты.
+
+Настоящие SDK stdio и private PTY подтвердили обе фазы до запуска MCP.
+Normal и reorder дали confirmed, затем already_set с одной записью.
+Invalid PICK, неверный CONFIRM, replacement, лишняя строка и хвост
+во время take не дали MCP и записей. Закрытие подтверждено нулевыми
+счётчиками FakeAPI refs и EBADF исходного дескриптора TTY. Настройки
+TTY восстановлены; только внутренний Darwin PENDIN отделён от настроек.
+
+AC-11 выполнен после разрешения собственных стендов текущего цикла:
+
+```sh
+.venv/bin/python tests/manual/selected_checkbox_smoke.py \
+  --test-app /private/tmp/cua-selected-checkbox-app \
+  --allow-test-window --picker
+```
+
+Результат: selected_checkbox_smoke_passed, exit code 0. Новый launcher
+прошёл PICK 0, CONFIRM и пять реальных AX/MCP вызовов.
+selected_writes=1, sibling_writes=0, forbidden_actions=0. Повтор дал
+already_set без новой записи. Стенд оставался жив после MCP; его завершил
+только владелец. Отдельная проверка не обнаружила оставшегося процесса.
+Модель, рабочие окна и рабочие данные не использовались.
