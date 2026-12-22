@@ -66,3 +66,19 @@ timeout, cancelled, execution_failed, invalid_evidence, invalid_counter,
 confirmation_failed, cleanup_failed. Неопределённый исход записи не повторять.
 State хранить в приватном временном каталоге, не в Git. Контракт не доказывает
 совместимость рабочих приложений. Откат — revert отдельного PR.
+
+## Связь с проверками
+
+- AC-01, AC-03: test_preflight_does_not_start_model и строгий counter.
+- AC-02: test_fixed_builder и прежний test_isolated_arguments.
+- AC-04: unit полного prompt, неверных типов, лимита и остановки driver.
+- AC-05, AC-06: прежний Evidence, новый strict counter и настоящий MCP
+  в test_codex_picker_process.py; отдельный malformed counter.
+- AC-07, AC-08: процессный тест повторной отмены, .served/.closed,
+  проверка fd, termios и независимого cleanup в unit и integration.
+- AC-09: partial_quota и отмена после первого observe сохраняют
+  accepted_steps=1, pending_calls=0. State не содержит SECRET и raw-данных.
+- AC-10: make check — 558 unit + 58 integration = 616 passed;
+  coverage 90,88%, Ruff/rumdl/mypy/Bandit/pip-audit clean.
+- AC-11: независимое ревью принято. Реальная модель не запускалась.
+  Живая приёмка остаётся открытой до отдельного разрешения пользователя.
