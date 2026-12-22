@@ -441,9 +441,7 @@ def test_adoption_incarnation_error_preserves_reason_and_refs(
     assert api.writes == 0
 
 
-def test_adopted_process_error_after_publication_keeps_previous_revocation_semantics() -> (
-    None
-):
+def test_published_adoption_keeps_previous_revocation_semantics() -> None:
     class ProcessAPI(AdoptionAPI):
         fail = False
 
