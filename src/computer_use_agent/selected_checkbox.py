@@ -58,7 +58,7 @@ class SelectedCheckboxSelection:
             if self._active:
                 try:
                     self._active = self.native.trusted() is True
-                except OSError:
+                except Exception:  # noqa: BLE001 -- permission errors revoke access.
                     self._active = False
             return self._active
 
@@ -98,15 +98,21 @@ class ReadPort:
         if not selected.lock.acquire(blocking=False):
             return None
         try:
-            if not selected.valid() or not selected.native.settable():
-                return None
-            value = selected.native.read_value()
+            try:
+                if not selected.valid() or not selected.native.settable():
+                    return None
+                value = selected.native.read_value()
+            except TargetChangedError:
+                selected.revoke()
+                raise
+            except OSError:
+                raise
+            except Exception:  # noqa: BLE001 -- sanitize the native read boundary.
+                message = "unknown"
+                raise OSError(message) from None
             if type(value) is not bool:
                 return None
             return Reading(selected.identity, value)
-        except TargetChangedError:
-            selected.revoke()
-            raise
         finally:
             selected.lock.release()
 

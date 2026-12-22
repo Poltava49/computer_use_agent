@@ -304,7 +304,9 @@ def test_unexpected_verifier_error_preserves_unknown_effect() -> None:
         native = BrokenVerifier()
         selected = SelectedCheckboxSelection(native, consent=True)
         adapter = SelectedCheckboxSession(selected)
-        result = await adapter.session.set_checked(await request(adapter), asyncio.Event())
+        result = await adapter.session.set_checked(
+            await request(adapter), asyncio.Event()
+        )
         assert (result.reason, result.effect) == ("mismatch", "unknown")
         assert native.writes == 1
         assert "SECRET" not in str(result.to_dict())
