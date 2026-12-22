@@ -44,6 +44,8 @@ def executable(root: Path, name: str, fixture: str) -> Path:
     ("mode", "expected"),
     [
         ("normal", "passed"),
+        ("terminate", "passed"),
+        ("kill", "cleanup_failed"),
         ("quota", "quota_exhausted"),
         ("auth", "auth_required"),
         ("partial_quota", "quota_exhausted"),
@@ -68,7 +70,7 @@ def test_offline_codex_picker_process(
     assert status == expected
     state = json.loads((tmp_path / "state.json").read_text())
     assert state["status"] == expected
-    assert state["cleanup"] == "complete"
+    assert state["cleanup"] == ("failed" if mode == "kill" else "complete")
     assert state["retry_allowed"] is False
     assert "SECRET" not in json.dumps(state)
     assert (tmp_path / "fake-executions").read_text() == "exec\n"
@@ -79,10 +81,18 @@ def test_offline_codex_picker_process(
     diagnostic = json.loads((tmp_path / "diagnostics.json").read_text())
     assert "SECRET" not in json.dumps(diagnostic)
     assert not list(tmp_path.rglob("*.log"))
+    if mode == "kill":
+        assert state["accepted_steps"] == _STEPS
+        assert state["pending_calls"] == 0
+        assert not (tmp_path / "picker.closed").exists()
+        counter = json.loads((tmp_path / "fixture.json").read_text())
+        assert counter["selected_writes"] == 1
+        assert counter["sibling_writes"] == 0
+        assert counter["forbidden_actions"] == 0
     if mode == "partial_quota":
         assert state["accepted_steps"] == 1
         assert state["pending_calls"] == 0
-    if mode in {"normal", "counter", "bad_counter", "evidence"}:
+    if mode in {"normal", "terminate", "counter", "bad_counter", "evidence"}:
         assert diagnostic["accepted_steps"] == _STEPS
         assert (tmp_path / "phases").read_text() == "pick\nconfirm\n"
         assert (tmp_path / "picker.served").is_file()

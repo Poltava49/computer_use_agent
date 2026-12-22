@@ -3,12 +3,25 @@
 
 import asyncio
 import json
+import os
+import signal
 import sys
 import tomllib
+from collections.abc import Awaitable, Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
+from typing import TextIO, cast
+from unittest.mock import patch
 
+import mcp.client.stdio as sdk_stdio
+from anyio.abc import Process
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
+
+_Factory = Callable[
+    [str, list[str], dict[str, str] | None, TextIO, Path | str | None],
+    Awaitable[Process],
+]
 
 
 def emit(event: dict[str, object]) -> None:
@@ -73,6 +86,40 @@ async def steps(session: ClientSession, root: Path, mode: str) -> bool:
     return True
 
 
+@contextmanager
+def process_handles() -> Iterator[list[Process]]:
+    original = cast(
+        "_Factory",
+        sdk_stdio._create_platform_compatible_process,  # noqa: SLF001 -- observe the SDK-owned test child.
+    )
+    owned: list[Process] = []
+
+    async def create(
+        command: str,
+        args: list[str],
+        env: dict[str, str] | None = None,
+        errlog: TextIO = sys.stderr,
+        cwd: Path | str | None = None,
+    ) -> Process:
+        process = await original(command, args, env, errlog, cwd)
+        owned.append(process)
+        return process
+
+    with patch.object(sdk_stdio, "_create_platform_compatible_process", create):
+        yield owned
+
+
+async def signal_mcp(root: Path, process: Process, *, force: bool) -> None:
+    assert not (root / "picker.closed").exists()
+    pid = int((root / "mcp.pid").read_text())
+    assert process.pid == pid
+    assert os.getpgid(pid) == pid
+    os.killpg(pid, signal.SIGKILL if force else signal.SIGTERM)
+    async with asyncio.timeout(2):
+        code = await process.wait()
+    assert code == (-signal.SIGKILL if force else 0)
+
+
 async def run() -> None:
     command, args = configuration()
     marker = Path(args[2])
@@ -94,19 +141,22 @@ async def run() -> None:
     emit({"type": "thread.started"})
     emit({"type": "turn.started"})
     errors = await asyncio.to_thread(Path("/dev/null").open, "w")
-    with errors:
-        async with (
-            stdio_client(
-                StdioServerParameters(command=command, args=args), errlog=errors
-            ) as (reader, writer),
-            ClientSession(reader, writer) as session,
-        ):
-            await session.initialize()
-            if mode == "active":
-                (root / "fake.active").touch()
-                await asyncio.Event().wait()
-            if not await steps(session, root, mode):
-                return
+    with errors, process_handles() as owned:
+        async with stdio_client(
+            StdioServerParameters(command=command, args=args), errlog=errors
+        ) as (reader, writer):
+            async with ClientSession(reader, writer) as session:
+                await session.initialize()
+                if mode == "active":
+                    (root / "fake.active").touch()
+                    await asyncio.Event().wait()
+                if not await steps(session, root, mode):
+                    return
+            # Stop the protocol reader before intentional server shutdown.
+            # The outer transport keeps process.stdin open until after this check.
+            if mode in {"terminate", "kill"}:
+                assert len(owned) == 1
+                await signal_mcp(root, owned[0], force=mode == "kill")
     assert marker.with_suffix(".closed").is_file()
     if mode == "evidence":
         emit({"type": "error", "message": "SECRET invalid evidence"})

@@ -21,6 +21,27 @@ class Recorder(FakeAPI):
         super().__init__()
         _instances.append(self)
 
+    def call(self, name: str, *args: object) -> int:
+        value = super().call(name, *args)
+        if name == "AXUIElementSetAttributeValue":
+            record(self, Path(sys.argv[2]))
+        return value
+
+
+def record(api: FakeAPI, marker: Path) -> None:
+    value = {
+        "selected_checked": api.checked,
+        "sibling_checked": api.sibling_checked,
+        "selected_writes": api.selected_writes,
+        "sibling_writes": api.sibling_writes,
+        "forbidden_actions": sum(
+            name == "AXUIElementPerformAction" for name, _ in api.calls
+        ),
+    }
+    temporary = marker.with_suffix(".counter")
+    temporary.write_text(json.dumps(value))
+    temporary.replace(marker.parent / "fixture.json")
+
 
 async def run() -> None:
     marker = Path(sys.argv[2])
@@ -39,24 +60,12 @@ async def run() -> None:
             patch.object(picker_stand, "FakeAPI", Recorder),
             patch.object(picker_stand, "Terminal", Terminal),
         ):
-            await picker_stand.run()
+            await picker_stand.supervised()
     finally:
         if _instances:
             api = _instances[0]
             assert all(value == 0 for value in api.refs.values())
-            (marker.parent / "fixture.json").write_text(
-                json.dumps(
-                    {
-                        "selected_checked": api.checked,
-                        "sibling_checked": api.sibling_checked,
-                        "selected_writes": api.selected_writes,
-                        "sibling_writes": api.sibling_writes,
-                        "forbidden_actions": sum(
-                            name == "AXUIElementPerformAction" for name, _ in api.calls
-                        ),
-                    }
-                )
-            )
+            record(api, marker)
 
 
 if __name__ == "__main__":
