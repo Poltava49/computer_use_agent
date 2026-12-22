@@ -4,12 +4,15 @@ from typing import cast
 
 import pytest
 
+from computer_use_agent.execution import TargetChangedError
+from computer_use_agent.window_contracts import WindowReadError
 from computer_use_agent.selected_checkbox_native import (
     SelectedCheckboxNative,
 )
 
 _PID = 42
 _TIMEOUT = 0.1
+_TWO_OWNERS = 2
 
 
 class ReadAPI:
@@ -225,7 +228,10 @@ class AdoptionAPI(FakeAPI):
                 return 0
         if name == "AXUIElementSetMessagingTimeout" and args[0] == self.fail_timeout:
             return -25204
-        if name == "AXUIElementCopyAttributeValue" and self.values[cast("int", args[1])] == "AXValue":
+        if (
+            name == "AXUIElementCopyAttributeValue"
+            and self.values[cast("int", args[1])] == "AXValue"
+        ):
             message = "value read before adoption forbidden"
             raise AssertionError(message)
         return super().call(name, *args)
@@ -245,7 +251,7 @@ def borrowed_refs_preserved(api: AdoptionAPI) -> None:
 def test_adoption_owns_independent_refs_without_rediscovery_or_value_read() -> None:
     api = AdoptionAPI()
     native = adopt(api)
-    assert all(api.refs[ref] == 2 for ref in (1, 2, 4, 3))
+    assert all(api.refs[ref] == _TWO_OWNERS for ref in (1, 2, 4, 3))
     assert native.trusted()
     assert native.matches()
     assert api.writes == 0
@@ -267,47 +273,84 @@ def test_partial_retain_failure_preserves_catalog_refs(position: int) -> None:
 def test_timeout_setup_failure_releases_only_owned_refs(ref: int) -> None:
     api = AdoptionAPI()
     api.fail_timeout = ref
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match=r"denied|target_changed|unsupported|budget"):
         adopt(api)
     borrowed_refs_preserved(api)
 
 
-@pytest.mark.parametrize("field,value", [
-    ("pid", True), ("pid", 0), ("pid", 2147483648),
-    ("incarnation", (True, 1)), ("incarnation", (0, 0)),
-    ("incarnation", (100, -1)), ("incarnation", (100, 1000000)),
-    ("incarnation", [100, 1]), ("app", True), ("app", 0),
-    ("chain", (2,)), ("chain", (2, 4, 3, 5, 6, 7)),
-    ("chain", (2, True)), ("chain", (2, 0)), ("chain", [2, 3]),
-    ("chain", (2, 2)),
-])
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("pid", True),
+        ("pid", 0),
+        ("pid", 2147483648),
+        ("incarnation", (True, 1)),
+        ("incarnation", (0, 0)),
+        ("incarnation", (100, -1)),
+        ("incarnation", (100, 1000000)),
+        ("incarnation", [100, 1]),
+        ("app", True),
+        ("app", 0),
+        ("chain", (2,)),
+        ("chain", (2, 4, 3, 5, 6, 7)),
+        ("chain", (2, True)),
+        ("chain", (2, 0)),
+        ("chain", [2, 3]),
+        ("chain", (2, 2)),
+    ],
+)
 def test_invalid_adoption_has_no_ffi(field: str, value: object) -> None:
     api = AdoptionAPI()
     arguments: dict[str, object] = {
-        "pid": 42, "incarnation": (100, 1), "app": 1,
-        "chain": (2, 4, 3), "api": api,
+        "pid": 42,
+        "incarnation": (100, 1),
+        "app": 1,
+        "chain": (2, 4, 3),
+        "api": api,
     }
     arguments[field] = value
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match=r"denied|target_changed|unsupported|budget"):
         SelectedCheckboxNative._adopt_retained(**arguments)  # type: ignore[arg-type] # noqa: SLF001 -- runtime type gate.
     assert not api.calls
     assert api.incarnation_calls == 0
     borrowed_refs_preserved(api)
 
 
-@pytest.mark.parametrize("fault", ["denied", "incarnation", "window", "ancestor", "checkbox", "parent", "pid", "role", "disabled"])
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "denied",
+        "incarnation",
+        "window",
+        "ancestor",
+        "checkbox",
+        "parent",
+        "pid",
+        "role",
+        "disabled",
+    ],
+)
 def test_adoption_revalidates_exact_identity_and_support(fault: str) -> None:
     api = AdoptionAPI()
-    if fault == "denied": api.permission = False
-    elif fault == "incarnation": api.generation = (101, 1)
-    elif fault == "window": api.attrs[1, "AXWindows"] = []
-    elif fault == "ancestor": api.attrs[2, "AXChildren"] = []
-    elif fault == "checkbox": api.attrs[4, "AXChildren"] = []
-    elif fault == "parent": api.attrs[3, "AXParent"] = 2
-    elif fault == "pid": api.pid_override[3] = 43
-    elif fault == "role": api.attrs[3, "AXRole"] = "AXButton"
-    elif fault == "disabled": api.attrs[3, "AXEnabled"] = False
-    with pytest.raises(OSError):
+    if fault == "denied":
+        api.permission = False
+    elif fault == "incarnation":
+        api.generation = (101, 1)
+    elif fault == "window":
+        api.attrs[1, "AXWindows"] = []
+    elif fault == "ancestor":
+        api.attrs[2, "AXChildren"] = []
+    elif fault == "checkbox":
+        api.attrs[4, "AXChildren"] = []
+    elif fault == "parent":
+        api.attrs[3, "AXParent"] = 2
+    elif fault == "pid":
+        api.pid_override[3] = 43
+    elif fault == "role":
+        api.attrs[3, "AXRole"] = "AXButton"
+    elif fault == "disabled":
+        api.attrs[3, "AXEnabled"] = False
+    with pytest.raises(OSError, match=r"denied|target_changed|unsupported|budget"):
         adopt(api)
     borrowed_refs_preserved(api)
     assert api.writes == 0
@@ -315,8 +358,62 @@ def test_adoption_revalidates_exact_identity_and_support(fault: str) -> None:
 
 def test_reordering_preserves_retained_checkbox() -> None:
     api = AdoptionAPI()
-    api.attrs[4, "AXChildren"] = [2, 3]
+    api.elements.add(5)
+    api.values[5] = "sibling"
+    api.attrs[4, "AXChildren"] = [5, 3]
     native = adopt(api)
     assert native.matches()
     native.close()
+    borrowed_refs_preserved(api)
+
+
+def test_unexpected_partial_adoption_error_is_sanitized_and_balanced() -> None:
+    class FailingAPI(AdoptionAPI):
+        def call(self, name: str, *args: object) -> int:
+            if name == "CFRetain" and args[0] == 4:  # noqa: PLR2004 -- retained ancestor.
+                message = "SECRET path title"
+                raise RuntimeError(message)
+            return super().call(name, *args)
+
+    api = FailingAPI()
+    with pytest.raises(OSError, match="unsupported") as error:
+        adopt(api)
+    assert "SECRET" not in str(error.value)
+    assert error.value.__suppress_context__
+    borrowed_refs_preserved(api)
+
+
+def test_aliased_chain_refs_are_rejected_without_releasing_borrowed_refs() -> None:
+    api = AdoptionAPI()
+    api.values[4] = api.values[2]
+    with pytest.raises(TargetChangedError, match="target_changed"):
+        adopt(api)
+    borrowed_refs_preserved(api)
+
+
+def test_identity_loss_during_enabled_check_prevents_publication() -> None:
+    class ChangedAPI(AdoptionAPI):
+        def call(self, name: str, *args: object) -> int:
+            if name == "CFBooleanGetValue":
+                self.generation = (101, 1)
+            return super().call(name, *args)
+
+    api = ChangedAPI()
+    with pytest.raises(TargetChangedError, match="target_changed"):
+        adopt(api)
+    borrowed_refs_preserved(api)
+
+
+@pytest.mark.parametrize("reason", ["budget", "timeout"])
+def test_catalog_api_limit_is_preserved_and_owned_refs_released(reason: str) -> None:
+    class LimitedAPI(AdoptionAPI):
+        def call(self, name: str, *args: object) -> int:
+            if name == "AXUIElementSetMessagingTimeout":
+                raise WindowReadError(reason)
+            return super().call(name, *args)
+
+    api = LimitedAPI()
+    with pytest.raises(WindowReadError) as error:
+        adopt(api)
+    assert error.value.reason == reason
     borrowed_refs_preserved(api)
