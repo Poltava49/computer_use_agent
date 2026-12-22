@@ -77,3 +77,32 @@
 Индексы каталога локальны и не являются MCP-ссылками. NativeTree и его UUID
 не используются для восстановления цели. AX не даёт атомарный check-and-set;
 после take действуют прежние проверки и обработка неизвестного эффекта.
+
+## Результаты проверок
+
+2026-12-22: make check прошёл. 497 unit + 40 integration = 537 passed,
+покрытие runtime с ветвлениями 90,66%. Ruff, rumdl, strict mypy,
+Bandit и pip-audit прошли. Независимые ревью каталога и adoption приняты.
+
+SDK stdio использовал настоящий каталог с подменой FFI: обычный выбор
+и перестановка дали confirmed, затем already_set, selected_writes=1,
+sibling_writes=0. Replacement не запустил MCP и дал ноль записей.
+Unit подтвердили границы сроков после cleanup, общий бюджет, проверку
+окончательной идентичности и однократное освобождение всех известных refs
+даже при ошибке одного release. Регрессии фиксировались до исправлений.
+
+AC-10 выполнен на macOS с разрешением собственных стендов текущего цикла:
+
+```sh
+.venv/bin/python tests/manual/selected_checkbox_smoke.py \
+  --test-app /private/tmp/cua-selected-checkbox-app \
+  --allow-test-window --catalog
+```
+
+Результат: selected_checkbox_smoke_passed, exit code 0. Найдены два
+кандидата; take(0) передал удерживаемую цель в review и Session. Пять
+реальных AX/MCP вызовов подтвердили selected_writes=1, sibling_writes=0,
+forbidden_actions=0. Повтор дал already_set без новой записи. Приложение
+оставалось живым после MCP; его завершил только владелец. Отдельная
+проверка не обнаружила оставшегося процесса. Модель, рабочие окна
+и рабочие данные не использовались.
