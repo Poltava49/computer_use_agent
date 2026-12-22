@@ -89,3 +89,21 @@ revoke(), close(); SelectedCheckboxSession(selection).session — существ
 Session. Close сессии — async close(), который дожидается cleanup.
 selected_checkbox_cli.py: launch(pid,index,path), main() — отдельный launcher.
 Существующий MCP сервер не получает новых инструментов и аргументов.
+
+## Результат живой приёмки
+
+2026-12-22, AC-10 выполнен на macOS после явного разрешения пользователя
+на собственные тестовые стенды текущего цикла. Команда завершилась
+с `selected_checkbox_smoke_passed`, exit code 0:
+
+```sh
+.venv/bin/python tests/manual/selected_checkbox_smoke.py \
+  --test-app /private/tmp/cua-selected-checkbox-app --allow-test-window
+```
+
+Пять реальных AX/MCP вызовов подтвердили selected_checked=true,
+selected_writes=1, sibling_checked=false, sibling_writes=0,
+forbidden_actions=0. Повторный set(true) дал already_set без новой записи.
+После закрытия MCP приложение оставалось живым; его завершил владелец
+стенда. Отдельная проверка не обнаружила оставшегося процесса стенда.
+Модель, рабочие окна и рабочие данные не использовались.
