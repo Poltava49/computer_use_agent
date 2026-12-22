@@ -14,16 +14,28 @@ _ARGUMENT_ERROR = 2
 
 
 def state() -> dict[str, object]:
-    return {"selected_checked": True, "sibling_checked": False,
-            "selected_writes": 1, "sibling_writes": 0, "forbidden_actions": 0}
+    return {
+        "selected_checked": True,
+        "sibling_checked": False,
+        "selected_writes": 1,
+        "sibling_writes": 0,
+        "forbidden_actions": 0,
+    }
 
 
-@pytest.mark.parametrize(("key", "value"), [
-    ("selected_checked", 1), ("selected_checked", False),
-    ("sibling_checked", True), ("selected_writes", True),
-    ("selected_writes", 2), ("sibling_writes", 1),
-    ("forbidden_actions", 1), ("sibling_writes", 0.0),
-])
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("selected_checked", 1),
+        ("selected_checked", False),
+        ("sibling_checked", True),
+        ("selected_writes", True),
+        ("selected_writes", 2),
+        ("sibling_writes", 1),
+        ("forbidden_actions", 1),
+        ("sibling_writes", 0.0),
+    ],
+)
 def test_smoke_rejects_unconfirmed_or_extra_effects(key: str, value: object) -> None:
     namespace = runpy.run_path(str(_SCRIPT))
     valid = cast("Callable[[object], bool]", namespace["valid_state"])
