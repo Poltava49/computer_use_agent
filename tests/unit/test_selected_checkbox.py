@@ -290,3 +290,55 @@ def test_unexpected_error_after_effect_is_safe_and_requires_fresh_review() -> No
         await adapter.close()
 
     asyncio.run(run())
+
+
+def test_unexpected_verifier_error_preserves_unknown_effect() -> None:
+    class BrokenVerifier(Native):
+        def read_value(self) -> object:
+            if self.writes:
+                message = "SECRET"
+                raise RuntimeError(message)
+            return super().read_value()
+
+    async def run() -> None:
+        native = BrokenVerifier()
+        selected = SelectedCheckboxSelection(native, consent=True)
+        adapter = SelectedCheckboxSession(selected)
+        result = await adapter.session.set_checked(await request(adapter), asyncio.Event())
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        assert native.writes == 1
+        assert "SECRET" not in str(result.to_dict())
+        with pytest.raises(OSError, match=r"^unknown$") as error:
+            await adapter.reader.read()
+        assert error.value.__cause__ is None
+        assert error.value.__suppress_context__
+        await adapter.close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("after_write", [False, True])
+def test_unexpected_permission_error_revokes_fail_closed(*, after_write: bool) -> None:
+    class BrokenPermission(Native):
+        def trusted(self) -> bool:
+            if self.changed or self.writes:
+                message = "SECRET"
+                raise RuntimeError(message)
+            return super().trusted()
+
+    async def run() -> None:
+        native = BrokenPermission()
+        selected = SelectedCheckboxSelection(native, consent=True)
+        adapter = SelectedCheckboxSession(selected)
+        req = await request(adapter)
+        native.changed = not after_write
+        result = await adapter.session.set_checked(req, asyncio.Event())
+        expected = ("mismatch", "unknown") if after_write else ("denied", "not_sent")
+        assert (result.reason, result.effect) == expected
+        assert native.writes == int(after_write)
+        native.changed, native.writes = False, 0
+        assert not selected.allowed()
+        assert await adapter.session.observe() == {"reason": "denied"}
+        await adapter.close()
+
+    asyncio.run(run())
