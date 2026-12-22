@@ -152,6 +152,34 @@ async def command(
 def arguments(
     codex: str, root: Path, workspace: Path, app: Path, *, model: str, effort: str
 ) -> list[str]:
+    return _arguments(
+        codex,
+        root,
+        workspace,
+        [
+            "-m",
+            "computer_use_agent.macos_cli",
+            "--test-app",
+            str(app),
+            "--allow-test-window",
+            "--state-file",
+            str(root / "fixture.json"),
+        ],
+        model=model,
+        effort=effort,
+    )
+
+
+def _arguments(
+    codex: str,
+    root: Path,
+    workspace: Path,
+    mcp_args: list[str],
+    *,
+    model: str,
+    effort: str,
+) -> list[str]:
+    """Share fixed manual-runner configuration without expanding the public API."""
     settings = {
         "model_provider": "openai",
         "forced_login_method": "chatgpt",
@@ -166,15 +194,7 @@ def arguments(
         "mcp_servers.cua.startup_timeout_sec": 30,
         "mcp_servers.cua.tool_timeout_sec": 10,
         "mcp_servers.cua.command": sys.executable,
-        "mcp_servers.cua.args": [
-            "-m",
-            "computer_use_agent.macos_cli",
-            "--test-app",
-            str(app),
-            "--allow-test-window",
-            "--state-file",
-            str(root / "fixture.json"),
-        ],
+        "mcp_servers.cua.args": mcp_args,
         "mcp_servers.cua.enabled_tools": ["observe", "set_checked"],
         "mcp_servers.cua.required": True,
         "mcp_servers.cua.default_tools_approval_mode": "prompt",
