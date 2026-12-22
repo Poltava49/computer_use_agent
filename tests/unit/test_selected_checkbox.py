@@ -344,3 +344,49 @@ def test_unexpected_permission_error_revokes_fail_closed(*, after_write: bool) -
         await adapter.close()
 
     asyncio.run(run())
+
+
+@pytest.mark.parametrize("operation", ["matches", "settable"])
+def test_unexpected_writer_preflight_failure_is_unknown(operation: str) -> None:
+    class PreflightNative(Native):
+        def __init__(self) -> None:
+            super().__init__()
+            self.calls = 0
+
+        def fail_on_writer(self) -> None:
+            self.calls += 1
+            if self.calls == 3:  # noqa: PLR2004 -- initial, preflight read, writer.
+                message = "SECRET"
+                raise RuntimeError(message)
+
+        def matches(self) -> bool:
+            if operation == "matches":
+                self.fail_on_writer()
+            return super().matches()
+
+        def settable(self) -> bool:
+            if operation == "settable":
+                self.fail_on_writer()
+            return super().settable()
+
+    async def run() -> None:
+        native = PreflightNative()
+        adapter = SelectedCheckboxSession(
+            SelectedCheckboxSelection(native, consent=True)
+        )
+        req = await request(adapter)
+        result = await adapter.session.set_checked(req, asyncio.Event())
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        assert "SECRET" not in str(result.to_dict())
+        assert native.writes == 0
+        assert (await adapter.session.set_checked(req, asyncio.Event())).reason == "stale"
+        assert native.writes == 0
+        # Independent observation clears pending; it does not retry the setter.
+        fresh = await request(adapter)
+        assert native.writes == 0
+        result = await adapter.session.set_checked(fresh, asyncio.Event())
+        assert (result.reason, result.effect) == ("confirmed", "applied")
+        assert native.writes == 1
+        await adapter.close()
+
+    asyncio.run(run())
