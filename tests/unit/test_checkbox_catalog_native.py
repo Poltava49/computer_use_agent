@@ -188,7 +188,7 @@ def test_target_change_in_last_chain_validation_rejects(
 
     def call(name: str, *args: object) -> int:
         result = original(name, *args)
-        if name == "AXUIElementCopyAttributeValue" and args[0] == 5 and api.values[cast("int", args[1])] == "AXRole":
+        if name == "AXUIElementCopyAttributeValue" and args[0] == 5 and api.values[cast("int", args[1])] == "AXWindow":
             reads[0] += 1
             if reads[0] == 2:
                 if kind == "process":
