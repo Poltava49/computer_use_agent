@@ -201,6 +201,8 @@ async def transport(pid: int, state: Path, *, review: bool) -> None:
                 if confirmation is not None:
                     await asyncio.shield(confirmation)
                 await check(session)
+                if review:
+                    require(condition=state.with_suffix(".served").is_file())
     finally:
         cancelled = await finish_confirmation(confirmation)
         if master >= 0:

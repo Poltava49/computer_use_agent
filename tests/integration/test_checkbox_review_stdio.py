@@ -6,6 +6,7 @@ import pty
 import re
 import select
 import sys
+import termios
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -40,6 +41,7 @@ def prompt(master: int) -> bytes:
 def test_sdk_waits_for_local_confirmation_then_writes_once(tmp_path: Path) -> None:
     async def run() -> None:
         master, slave = pty.openpty()
+        original_terminal = termios.tcgetattr(slave)
         path = tmp_path / "count"
         parameters = StdioServerParameters(
             command=sys.executable,
@@ -60,6 +62,7 @@ def test_sdk_waits_for_local_confirmation_then_writes_once(tmp_path: Path) -> No
                     assert not initializing.done()
                     os.write(master, reply + b"\n")
                     await initializing
+                    assert termios.tcgetattr(slave) == original_terminal
                     tools = await session.list_tools()
                     assert [t.name for t in tools.tools] == ["observe", "set_checked"]
 
@@ -113,6 +116,7 @@ def test_sdk_waits_for_local_confirmation_then_writes_once(tmp_path: Path) -> No
 def test_no_mcp_or_writes_after_failed_confirmation(tmp_path: Path, mode: str) -> None:
     async def run() -> None:
         master, slave = pty.openpty()
+        original_terminal = termios.tcgetattr(slave)
         path = tmp_path / "count"
         process: asyncio.subprocess.Process | None = None
         try:
@@ -146,6 +150,7 @@ def test_no_mcp_or_writes_after_failed_confirmation(tmp_path: Path, mode: str) -
                 assert not path.exists()
                 assert not path.with_suffix(".served").exists()
                 assert path.with_suffix(".closed").is_file()
+                assert termios.tcgetattr(slave) == original_terminal
         finally:
             if process is not None and process.returncode is None:
                 process.kill()
