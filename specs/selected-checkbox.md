@@ -48,6 +48,10 @@ UUID структурного дерева никогда не становят�
   Observe возвращает только reason=target_changed; set до pending возвращает
   T05 target_changed/not_sent, после pending — mismatch/unknown. Общие OSError
   сохраняют прежнюю обработку. Ни одна строка таблицы T01…T14 не меняется.
+  Неожиданные исключения внутри native read/write boundary адаптер переводит
+  в безопасный OSError: до pending это unsupported/not_sent, после pending —
+  mismatch/unknown. Ошибка проверки разрешения отзывает допуск. Неожиданная
+  ошибка самого MCP/Session вне native boundary остаётся internal_error MCP.
 - AC-07. Новый SelectedCheckboxSelection хранит локальное разрешение, случайную
   внутреннюю identity, native и lock. Отдельные reader/verifier/writer/policy
   подключаются к существующему Session. Нет имитации Popen или owned-child.
