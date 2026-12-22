@@ -80,23 +80,24 @@ State хранить в приватном временном каталоге, 
   accepted_steps=1, pending_calls=0. State не содержит SECRET и raw-данных.
 - AC-10: до живого запуска make check — 558 unit + 58 integration = 616 passed;
   coverage 90,88%, Ruff/rumdl/mypy/Bandit/pip-audit clean.
-- AC-11: независимое ревью принято. Реальная модель не запускалась.
-  Живая приёмка остаётся открытой до отдельного разрешения пользователя.
+- AC-11: независимое ревью принято. Итог живого запуска после исправления
+  записан в разделе «Успешная живая приёмка» ниже.
 
 ## Уточнение завершения после живого запуска
 
-Единственный разрешённый запуск gpt-6.3-astra/medium на собственном стенде
+Первый разрешённый запуск gpt-6.3-astra/medium на собственном стенде
 дал accepted_steps=5, pending_calls=0 и внешний counter 1/0/0.
 Он завершился cleanup_failed: .served есть, .closed отсутствует.
 Оставшихся собственных процессов не найдено. AC-07/AC-11 не приняты.
-Повторного запуска модели нет. Следующий запуск требует нового разрешения.
+Следующий запуск выполнен только после нового отдельного разрешения;
+его результат приведён ниже.
 
 Codex 0.171.0 при обычном shutdown сохраняет transport во время terminate,
 посылает SIGTERM группе MCP и предусматривает SIGKILL через 2 секунды.
 См. [rmcp client](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/rmcp-client/src/rmcp_client.rs#L1353-L1373)
 и [launcher](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/rmcp-client/src/stdio_server_launcher.rs#L637-L715).
-Точный сигнал живого запуска не трассировался. В текущем Python fixture
-нет обработчика SIGTERM. Обычное завершение по сигналу обходит finally.
+Точный сигнал живого запуска не трассировался. В прежнем Python fixture
+не было обработчика SIGTERM. Обычное завершение по сигналу обходило finally.
 
 - AC-12: только тестовый picker fixture регистрирует SIGTERM в event loop,
   отменяет удерживаемую задачу run и дожидается прежней полной очистки.
@@ -164,4 +165,30 @@ writer, MCP schemas и production transport сохранены. Отменяем
 новые unit-регрессии EPERM/process handle; итоговый набор — 580 unit и
 60 integration, всего 640. Покрытие — 90,88%. Ruff, rumdl, strict mypy,
 Bandit и pip-audit прошли. Независимое ревью AC-12…AC-17 принято.
-Живой запуск после исправления не выполнялся; AC-07/AC-11 остаются открытыми.
+Живая приёмка после исправления записана ниже.
+
+## Успешная живая приёмка
+
+На runtime commit 860697b7ff22fa72218801acd8b2e436009a84a9 выполнен
+один новый явно разрешённый запуск официального Codex CLI 0.171.0:
+
+```sh
+.venv/bin/python tests/manual/codex_picker_smoke.py \
+  --test-app /private/tmp/cua-selected-checkbox-app \
+  --model gpt-6.3-astra --reasoning medium --allow-test-window
+```
+
+Результат — codex_picker_smoke_passed, exit 0. Строгий Evidence и final
+прошли проверку: accepted_steps=5, pending_calls=0, stage=complete,
+error_code=none. Внешний counter: selected_checked=true, selected_writes=1,
+sibling_checked=false, sibling_writes=0, forbidden_actions=0.
+
+Маркеры .served и .closed присутствуют. Termios восстановлен. Приложение
+оставалось живым после MCP и закрыто владельцем. cleanup=complete;
+отдельная проверка не нашла процессов собственного приложения и MCP.
+retry_allowed=false. API-ключи и платный API не использовались.
+
+Независимое ревью безопасного State приняло AC-07 и живую часть AC-11.
+640 offline тестов, Docker и CI runtime commit прошли. Итоговое слияние
+требует зелёного CI на последнем коммите документации. Эти результаты
+не подтверждают завершение остальных production CLI или рабочие приложения.
