@@ -6,7 +6,10 @@ from typing import Protocol, cast
 
 import pytest
 
-from computer_use_agent.checkbox_catalog_native import CatalogEntry, CheckboxCatalogNative
+from computer_use_agent.checkbox_catalog_native import (
+    CatalogEntry,
+    CheckboxCatalogNative,
+)
 from computer_use_agent.selected_checkbox_native import API
 from computer_use_agent.window_contracts import WindowReadError
 
@@ -37,7 +40,10 @@ def fake() -> Fake:
 def test_full_catalog_take_owns_exact_target() -> None:
     api = fake()
     catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
-    assert catalog.scan() == (CatalogEntry(0, enabled=True), CatalogEntry(1, enabled=True))
+    assert catalog.scan() == (
+        CatalogEntry(0, enabled=True),
+        CatalogEntry(1, enabled=True),
+    )
     assert not api.value_reads
     assert not api.writes
     api.reorder()
@@ -52,7 +58,9 @@ def test_full_catalog_take_owns_exact_target() -> None:
     assert not any(api.refs.values())
 
 
-@pytest.mark.parametrize("mutation", ["process", "window", "ancestor", "checkbox", "parent", "owner"])
+@pytest.mark.parametrize(
+    "mutation", ["process", "window", "ancestor", "checkbox", "parent", "owner"]
+)
 def test_replacement_revokes_catalog(mutation: str) -> None:
     api = fake()
     catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
@@ -129,7 +137,10 @@ def test_foreign_pid_before_children(foreign: int) -> None:
     api.pid_override[foreign] = 43
     with pytest.raises(WindowReadError, match="target_changed"):
         catalog.scan()
-    assert not any(name == "AXUIElementGetAttributeValueCount" and args[0] == foreign for name, args in api.calls)
+    assert not any(
+        name == "AXUIElementGetAttributeValueCount" and args[0] == foreign
+        for name, args in api.calls
+    )
     assert not any(api.refs.values())
 
 
@@ -162,6 +173,32 @@ def test_scan_once_and_no_inherited_read_bypass() -> None:
     catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
     catalog.scan()
     with pytest.raises(WindowReadError, match="closed"):
+        catalog.scan()
+    assert not any(api.refs.values())
+
+
+@pytest.mark.parametrize("kind", ["process", "window"])
+def test_target_change_in_last_chain_validation_rejects(
+    kind: str, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    api = fake()
+    catalog = CheckboxCatalogNative(42, 0, consent=True, api=api)
+    original = api.call
+    reads = [0]
+
+    def call(name: str, *args: object) -> int:
+        result = original(name, *args)
+        if name == "AXUIElementCopyAttributeValue" and args[0] == 5 and api.values[cast("int", args[1])] == "AXRole":
+            reads[0] += 1
+            if reads[0] == 2:
+                if kind == "process":
+                    api.generation = (101, 2)
+                else:
+                    api.attrs[1, "AXWindows"] = []
+        return result
+
+    monkeypatch.setattr(api, "call", call)
+    with pytest.raises(WindowReadError, match="target_changed"):
         catalog.scan()
     assert not any(api.refs.values())
     other = CheckboxCatalogNative(42, 0, consent=True, api=api)
