@@ -69,7 +69,7 @@ State хранить в приватном временном каталоге, 
 
 ## Связь с проверками
 
-- AC-01, AC-03: test_preflight_does_not_start_model и строгий counter.
+- AC-01, AC-03: test_preflight_and_initial_counter_block_model и строгий counter.
 - AC-02: test_fixed_builder и прежний test_isolated_arguments.
 - AC-04: unit полного prompt, неверных типов, лимита и остановки driver.
 - AC-05, AC-06: прежний Evidence, новый strict counter и настоящий MCP
