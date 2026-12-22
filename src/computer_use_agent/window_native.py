@@ -15,6 +15,7 @@ _MAX_DEPTH = 4
 _MAX_WINDOWS = 64
 _PID_MAX = 2_147_483_647
 _ZOMBIE = 5
+_INCARNATION_PARTS = 2
 _USEC_PER_SECOND = 1_000_000
 _ABSENT = {-25205, -25212}
 _ROLES = {
@@ -191,6 +192,53 @@ class NativeWindowReader:
         finally:
             self._clear_temps()
 
+    @classmethod
+    def _adopt_retained(
+        cls,
+        *,
+        pid: int,
+        incarnation: tuple[int, int],
+        app: int,
+        window: int,
+        api: API,
+    ) -> "NativeWindowReader":
+        """Retain exact trusted handles without repeating an index selection."""
+        if (
+            type(pid) is not int
+            or not 0 < pid <= _PID_MAX
+            or type(incarnation) is not tuple
+            or len(incarnation) != _INCARNATION_PARTS
+            or any(type(value) is not int or value < 0 for value in incarnation)
+            or type(app) is not int
+            or app <= 0
+            or type(window) is not int
+            or window <= 0
+        ):
+            _fail("unsupported")
+        self = cls.__new__(cls)
+        self._api, self._pid, self._incarnation = api, pid, incarnation
+        self._app = self._window = self._calls = 0
+        self._temps = []
+        self._revoked = None
+        try:
+            self._trusted()
+            if api.incarnation(pid) != incarnation:
+                _fail("target_changed")
+            self._app = api.call("CFRetain", app)
+            if not self._app:
+                _fail("unsupported")
+            self._window = api.call("CFRetain", window)
+            if not self._window:
+                _fail("unsupported")
+            self._timeout(self._app)
+            self._timeout(self._window)
+            self._validate()
+            self._clear_temps()
+        except BaseException:
+            self.close()
+            raise
+        return self
+
     def _ipc(self, name: str, *args: object) -> int:
         if self._calls >= _MAX_CALLS:
             _fail("budget")
@@ -242,9 +290,20 @@ class NativeWindowReader:
         self._api.call("CFRelease", reference)
 
     def _clear_temps(self) -> None:
-        for reference in reversed(self._temps):
-            self._api.call("CFRelease", reference)
+        references = list(reversed(self._temps))
         self._temps.clear()
+        self._free(references)
+
+    def _free(self, references: list[int]) -> None:
+        """Attempt every release exactly once and report any failure safely."""
+        failed = False
+        for reference in references:
+            try:
+                self._api.call("CFRelease", reference)
+            except Exception:  # noqa: BLE001 -- drain independent owned references.
+                failed = True
+        if failed:
+            _fail("unsupported")
 
     def _array(
         self, element: int, attribute: str, maximum: int
@@ -279,9 +338,7 @@ class NativeWindowReader:
                 _fail("unsupported")
             return self._retain_array(array.value, limited), count.value > maximum
         finally:
-            if array.value:
-                self._api.call("CFRelease", array.value)
-            self._api.call("CFRelease", key)
+            self._free([array.value, key] if array.value else [key])
 
     def _retain_array(self, array: int, maximum: int) -> list[int]:
         if self._api.call("CFGetTypeID", array) != self._api.call("CFArrayGetTypeID"):
@@ -422,8 +479,8 @@ class NativeWindowReader:
     def close(self) -> None:
         """Revoke access and release handles; never terminate the target."""
         self._revoked = "closed"
-        self._clear_temps()
-        for ref in (self._window, self._app):
-            if ref:
-                self._api.call("CFRelease", ref)
+        references = list(reversed(self._temps))
+        references.extend(ref for ref in (self._window, self._app) if ref)
+        self._temps.clear()
         self._window = self._app = 0
+        self._free(references)
