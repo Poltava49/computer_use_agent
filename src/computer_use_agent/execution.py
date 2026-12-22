@@ -14,6 +14,10 @@ _TTL = 10.0
 _DEADLINE = 5.0
 
 
+class TargetChangedError(OSError):
+    """The retained target identity has been lost; never follow a replacement."""
+
+
 @dataclass(frozen=True)
 class Reading:
     """Private adapter state; identity never crosses the public boundary."""
@@ -114,6 +118,8 @@ class Session:
                 check = await self.verifier.read()
                 if check and check.identity == identity and type(check.checked) is bool:
                     self._pending = None
+        except TargetChangedError:
+            return {"reason": "target_changed"}
         except OSError:
             return {"reason": "unsupported"}
         if not self.policy.allowed():
@@ -207,8 +213,13 @@ class Session:
             )
         except TimeoutError:
             return _result("timeout") if self._pending else _result("budget")
-        except OSError:
-            return _result("mismatch") if self._pending else _result("unsupported")
+        except OSError as error:
+            before_send = (
+                "target_changed"
+                if isinstance(error, TargetChangedError)
+                else "unsupported"
+            )
+            return _result("mismatch") if self._pending else _result(before_send)
 
     async def _execute(
         self,
