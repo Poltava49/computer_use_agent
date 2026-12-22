@@ -78,7 +78,7 @@ State хранить в приватном временном каталоге, 
   проверка fd, termios и независимого cleanup в unit и integration.
 - AC-09: partial_quota и отмена после первого observe сохраняют
   accepted_steps=1, pending_calls=0. State не содержит SECRET и raw-данных.
-- AC-10: make check — 558 unit + 58 integration = 616 passed;
+- AC-10: до живого запуска make check — 558 unit + 58 integration = 616 passed;
   coverage 90,88%, Ruff/rumdl/mypy/Bandit/pip-audit clean.
 - AC-11: независимое ревью принято. Реальная модель не запускалась.
   Живая приёмка остаётся открытой до отдельного разрешения пользователя.
@@ -157,3 +157,11 @@ writer, MCP schemas и production transport сохранены. Отменяем
 и обработчик SIGTERM проверяют жизненный цикл собственного стенда.
 Завершение остальных production CLI требует отдельной проверки.
 Новые offline проверки не заменяют AC-07/AC-11 на реальной модели.
+
+## Результаты offline исправления
+
+После исправления make check выполнил 638 тестов. Дополнительно прошли две
+новые unit-регрессии EPERM/process handle; итоговый набор — 580 unit и
+60 integration, всего 640. Покрытие — 90,88%. Ruff, rumdl, strict mypy,
+Bandit и pip-audit прошли. Независимое ревью AC-12…AC-17 принято.
+Живой запуск после исправления не выполнялся; AC-07/AC-11 остаются открытыми.
