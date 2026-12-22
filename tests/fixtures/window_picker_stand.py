@@ -23,6 +23,8 @@ class Closable(Protocol):
 
 
 _FIRST_PID = 42
+_SECOND_PID = 43
+_FALLBACK_PID = 44
 
 _T = TypeVar("_T", bound=Closable)
 
@@ -32,9 +34,13 @@ class Harness:
         tty, root, self.mode, pid = sys.argv[1:]
         self.tty, self.root, self.pid = tty, Path(root), int(pid)
         self.api = FakeAPI()
-        self.api.generations[self.pid] = self.api.generations.pop(42)
+        self.other_pid = _SECOND_PID if self.pid != _SECOND_PID else _FALLBACK_PID
+        self.api.generations = {
+            self.pid: self.api.generations[_FIRST_PID],
+            self.other_pid: self.api.generations[_SECOND_PID],
+        }
         self.api.pids = {
-            ref: self.pid if value == _FIRST_PID else value
+            ref: self.pid if value == _FIRST_PID else self.other_pid
             for ref, value in self.api.pids.items()
         }
         self.api.attrs[7, "AXRole"] = "AXCheckBox"
@@ -104,7 +110,7 @@ class Harness:
     def applications(self) -> tuple[Application, ...]:
         return (
             Application(self.pid, "SECRET app\x1b[2J"),
-            Application(43, "Other app"),
+            Application(self.other_pid, "Other app"),
         )
 
     def call(self, name: str, *args: object) -> int:
