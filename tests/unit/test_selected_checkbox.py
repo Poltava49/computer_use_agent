@@ -379,7 +379,9 @@ def test_unexpected_writer_preflight_failure_is_unknown(operation: str) -> None:
         assert (result.reason, result.effect) == ("mismatch", "unknown")
         assert "SECRET" not in str(result.to_dict())
         assert native.writes == 0
-        assert (await adapter.session.set_checked(req, asyncio.Event())).reason == "stale"
+        assert (
+            await adapter.session.set_checked(req, asyncio.Event())
+        ).reason == "stale"
         assert native.writes == 0
         # Independent observation clears pending; it does not retry the setter.
         fresh = await request(adapter)

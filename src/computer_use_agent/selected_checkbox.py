@@ -152,6 +152,11 @@ class WritePort:
             except TargetChangedError:
                 selected.revoke()
                 raise
+            except OSError:
+                raise
+            except Exception:  # noqa: BLE001 -- pending writer errors have unknown effect.
+                message = "unknown"
+                raise OSError(message) from None
             return True
 
     async def write(self, identity: str, *, desired: bool) -> bool:

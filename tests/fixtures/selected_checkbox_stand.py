@@ -31,6 +31,13 @@ class Native:
         return True
 
     def read_value(self) -> object:
+        if (
+            self.mode == "verifier_unexpected"
+            and self.writes
+            and not (self.path.with_suffix(".review").exists())
+        ):
+            self.path.with_suffix(".verifier_failed").touch()
+            raise RuntimeError(_MARKER)
         if self.mode == "unexpected":
             raise RuntimeError(_MARKER)
         if self.mode == "error":

@@ -128,7 +128,7 @@ def test_invalid_and_foreign_references(tmp_path: Path) -> None:
     ("mode", "reason", "error"),
     [
         ("error", "unsupported", False),
-        ("unexpected", "internal_error", True),
+        ("unexpected", "unsupported", False),
         ("denied", "denied", False),
     ],
 )
@@ -139,6 +139,7 @@ def test_adapter_errors(tmp_path: Path, mode: str, reason: str, *, error: bool) 
             assert result.isError is error
             assert result.structuredContent == {"reason": reason}
             assert "SECRET" not in result.model_dump_json()
+            assert not (tmp_path / "count").exists()
 
     asyncio.run(run())
 
@@ -268,6 +269,10 @@ def test_native_error_after_effect_is_unknown_and_not_retried(
             assert repeated["reason"] == "stale"
             assert repeated["effect"] == "not_sent"
             assert path.read_text() == "1"
+            if mode == "verifier_unexpected":
+                assert path.with_suffix(".verifier_failed").is_file()
+                assert await call(session, "observe", {}) == {"reason": "unsupported"}
+                assert path.read_text() == "1"
             # Permit independent reconciliation only after proving the unknown result.
             await asyncio.to_thread(path.with_suffix(".review").touch)
             fresh = await call(session, "observe", {})
