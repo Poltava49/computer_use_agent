@@ -1,0 +1,192 @@
+# Copyright 2026 Computer Use Agent contributors
+
+import asyncio
+import threading
+from typing import TYPE_CHECKING
+
+import pytest
+
+from computer_use_agent.contracts import SetCheckedRequest
+from computer_use_agent.execution import TargetChangedError
+from computer_use_agent.selected_checkbox import (
+    SelectedCheckboxSelection,
+    SelectedCheckboxSession,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+
+class Native:
+    def __init__(self) -> None:
+        self.trust = True
+        self.match = True
+        self.changed = False
+        self.value: object = False
+        self.writable = True
+        self.writes = 0
+        self.closes = 0
+        self.fail_after = False
+        self.before_set: Callable[[], None] = lambda: None
+
+    def trusted(self) -> bool:
+        return self.trust
+
+    def matches(self) -> bool:
+        if self.changed:
+            raise TargetChangedError
+        return self.match
+
+    def read_value(self) -> object:
+        return self.value
+
+    def settable(self) -> bool:
+        return self.writable
+
+    def set_value(self, *, desired: bool) -> None:
+        self.before_set()
+        self.writes += 1
+        self.value = desired
+        if self.fail_after:
+            raise TargetChangedError
+
+    def close(self) -> None:
+        self.closes += 1
+
+
+async def request(adapter: SelectedCheckboxSession) -> SetCheckedRequest:
+    observation = await adapter.session.observe()
+    return SetCheckedRequest.from_dict(
+        {key: observation[key] for key in ("snapshot_id", "element_id")}
+        | {"desired": True}
+    )
+
+
+def test_confirmed_and_already_set_with_independent_ports() -> None:
+    async def run() -> None:
+        native = Native()
+        selected = SelectedCheckboxSelection(native, consent=True)
+        adapter = SelectedCheckboxSession(selected)
+        assert adapter.reader is not adapter.verifier
+        result = await adapter.session.set_checked(await request(adapter), asyncio.Event())
+        assert (result.reason, result.effect) == ("confirmed", "applied")
+        result = await adapter.session.set_checked(await request(adapter), asyncio.Event())
+        assert (result.reason, result.effect) == ("already_set", "not_sent")
+        assert native.writes == 1
+        await adapter.close()
+        await adapter.close()
+        assert native.closes == 1
+        assert await adapter.session.observe() == {"reason": "denied"}
+
+    asyncio.run(run())
+
+
+def test_changed_target_before_and_after_pending() -> None:
+    async def run() -> None:
+        native = Native()
+        adapter = SelectedCheckboxSession(SelectedCheckboxSelection(native, consent=True))
+        req = await request(adapter)
+        native.changed = True
+        result = await adapter.session.set_checked(req, asyncio.Event())
+        assert (result.reason, result.effect) == ("target_changed", "not_sent")
+        assert native.writes == 0
+        native.changed = False
+        assert await adapter.session.observe() == {"reason": "denied"}
+        await adapter.close()
+        native = Native()
+        adapter = SelectedCheckboxSession(SelectedCheckboxSelection(native, consent=True))
+        req = await request(adapter)
+        native.fail_after = True
+        result = await adapter.session.set_checked(req, asyncio.Event())
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        assert native.writes == 1
+        await adapter.close()
+
+    asyncio.run(run())
+
+
+def test_observe_changed_and_consent_revocation() -> None:
+    async def run() -> None:
+        native = Native()
+        selected = SelectedCheckboxSelection(native, consent=True)
+        adapter = SelectedCheckboxSession(selected)
+        native.changed = True
+        assert await adapter.session.observe() == {"reason": "target_changed"}
+        assert not selected.allowed()
+        await adapter.close()
+        native = Native()
+        selected = SelectedCheckboxSelection(native, consent=False)
+        adapter = SelectedCheckboxSession(selected)
+        assert await adapter.session.observe() == {"reason": "denied"}
+        await adapter.close()
+        selected = SelectedCheckboxSelection(Native(), consent=True)
+        selected.native.trust = False  # type: ignore[attr-defined]
+        assert not selected.allowed()
+        await SelectedCheckboxSession(selected).close()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("value", [None, 0, 1, 1.0, "true"])
+def test_unsupported_values(value: object) -> None:
+    async def run() -> None:
+        native = Native()
+        native.value = value
+        adapter = SelectedCheckboxSession(SelectedCheckboxSelection(native, consent=True))
+        assert await adapter.session.observe() == {"reason": "unsupported"}
+        assert native.writes == 0
+        await adapter.close()
+
+    asyncio.run(run())
+
+
+def test_writer_refuses_foreign_disabled_and_readonly() -> None:
+    async def run() -> None:
+        native = Native()
+        selected = SelectedCheckboxSelection(native, consent=True)
+        adapter = SelectedCheckboxSession(selected)
+        assert not await adapter.writer.write("foreign", desired=True)
+        native.match = False
+        assert await adapter.reader.read() is None
+        assert selected.allowed()
+        assert not await adapter.writer.write(selected.identity, desired=True)
+        native.match = True
+        native.writable = False
+        assert not await adapter.writer.write(selected.identity, desired=True)
+        assert native.writes == 0
+        await adapter.close()
+
+    asyncio.run(run())
+
+
+def test_retained_writer_and_repeated_cancelled_close() -> None:
+    async def run() -> None:
+        native = Native()
+        entered, release = threading.Event(), threading.Event()
+        native.before_set = lambda: (entered.set(), release.wait()) and None
+        selected = SelectedCheckboxSelection(native, consent=True)
+        adapter = SelectedCheckboxSession(selected)
+        task = asyncio.create_task(adapter.writer.write(selected.identity, desired=True))
+        await asyncio.to_thread(entered.wait)
+        task.cancel()
+        await asyncio.sleep(0)
+        task.cancel()
+        assert await adapter.reader.read() is None
+        cleanup = asyncio.create_task(adapter.close())
+        await asyncio.sleep(0)
+        cleanup.cancel()
+        await asyncio.sleep(0)
+        cleanup.cancel()
+        assert not selected.allowed()
+        assert native.closes == 0
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        with pytest.raises(asyncio.CancelledError):
+            await cleanup
+        assert native.closes == 1
+        assert native.writes == 1
+        await adapter.close()
+        assert native.closes == 1
+
+    asyncio.run(run())
