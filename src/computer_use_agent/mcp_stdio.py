@@ -8,10 +8,10 @@ import logging
 
 from mcp import types
 from mcp.server.lowlevel import Server
-from mcp.server.stdio import stdio_server
 
 from computer_use_agent.contracts import ObserveRequest
 from computer_use_agent.execution import Session
+from computer_use_agent.stdio_input import stdio_server
 
 _UUID4 = r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
 

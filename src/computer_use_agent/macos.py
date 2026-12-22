@@ -6,6 +6,7 @@ import asyncio
 import threading
 import time
 from collections.abc import Callable
+from contextvars import copy_context
 from typing import Protocol
 from uuid import uuid4
 
@@ -81,7 +82,7 @@ class Selection:
 
 async def _worker(call: Callable[[], object]) -> object:
     # The retained worker must outlive even repeated direct cancellation.
-    task = asyncio.get_running_loop().run_in_executor(None, call)
+    task = asyncio.get_running_loop().run_in_executor(None, copy_context().run, call)
     cancelled = False
     while True:
         try:

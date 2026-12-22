@@ -17,6 +17,7 @@ from computer_use_agent.checkbox_review import (
     ReviewError,
     ReviewPreview,
 )
+from computer_use_agent.lifecycle import ShutdownError, stop_event, supervise
 from computer_use_agent.macos import _worker
 from computer_use_agent.mcp_stdio import serve
 from computer_use_agent.selected_checkbox import (
@@ -41,6 +42,7 @@ class Terminal:
     def __init__(self, fd: int) -> None:
         """Take ownership; injected fds are available only to local test code."""
         self._fd = fd
+        self._stop = stop_event()
 
     def __enter__(self) -> Self:
         """Require a terminal and enforce nonblocking operations."""
@@ -60,14 +62,22 @@ class Terminal:
             os.close(fd)
 
     def _wait(self, deadline: float, *, write: bool) -> None:
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            _failure("expired")
-        reads, writes, _ = select.select(
-            [] if write else [self._fd], [self._fd] if write else [], [], remaining
-        )
-        if not (writes if write else reads):
-            _failure("expired")
+        while True:
+            if self._stop is not None and self._stop.is_set():
+                _failure("declined")
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                _failure("expired")
+            timeout = remaining if self._stop is None else min(remaining, 0.1)
+            reads, writes, _ = select.select(
+                [] if write else [self._fd], [self._fd] if write else [], [], timeout
+            )
+            if self._stop is not None and self._stop.is_set():
+                _failure("declined")
+            if writes if write else reads:
+                return
+            if self._stop is None:
+                _failure("expired")
 
     def _prompt(self, data: bytes, deadline: float) -> None:
         while data:
@@ -260,8 +270,12 @@ def main() -> None:
         parser.exit(1, "checkbox_review_unavailable\n")
     try:
         asyncio.run(
-            launch(arguments.pid, arguments.window_index, arguments.checkbox_path)
+            supervise(
+                launch(arguments.pid, arguments.window_index, arguments.checkbox_path)
+            )
         )
+    except ShutdownError:
+        parser.exit(143, "session_cancelled\n")
     except KeyboardInterrupt:
         parser.exit(130, "checkbox_review_cancelled\n")
     except Exception:  # noqa: BLE001 -- never publish terminal paths or native diagnostics.
