@@ -170,7 +170,9 @@ async def finish_confirmation(confirmation: asyncio.Task[object] | None) -> bool
     return cancelled
 
 
-async def transport(pid: int, state: Path, *, review: bool) -> None:
+async def transport(
+    pid: int, state: Path, *, review: bool, catalog: bool = False
+) -> None:
     """Use a private test terminal only for the optional local review path."""
     master = slave = -1
     confirmation: asyncio.Task[object] | None = None
@@ -191,6 +193,10 @@ async def transport(pid: int, state: Path, *, review: bool) -> None:
             stand = Path(__file__).parents[1] / "fixtures" / "checkbox_review_stand.py"
             args = [str(stand), os.ttyname(slave), str(state), "real", str(pid)]
             confirmation = asyncio.create_task(_worker(lambda: confirm_review(master)))
+        elif catalog:
+            stand = Path(__file__).parents[1] / "fixtures" / "catalog_stand.py"
+            marker = state.with_suffix(".catalog")
+            args = [str(stand), str(marker), "real", str(pid), "normal"]
         parameters = StdioServerParameters(command=sys.executable, args=args)
         errors = await asyncio.to_thread(Path("/dev/null").open, "w")
         with errors:
@@ -203,6 +209,8 @@ async def transport(pid: int, state: Path, *, review: bool) -> None:
                 await check(session)
                 if review:
                     require(condition=state.with_suffix(".served").is_file())
+                elif catalog:
+                    require(condition=marker.with_suffix(".served").is_file())
     finally:
         cancelled = await finish_confirmation(confirmation)
         if master >= 0:
@@ -213,7 +221,7 @@ async def transport(pid: int, state: Path, *, review: bool) -> None:
             raise asyncio.CancelledError
 
 
-async def run(executable: Path, *, review: bool = False) -> None:
+async def run(executable: Path, *, review: bool = False, catalog: bool = False) -> None:
     with tempfile.TemporaryDirectory(prefix="cua-checkbox-smoke-") as directory:
         state = Path(directory) / "state.json"
         child = subprocess.Popen(  # noqa: ASYNC220,S603 # nosec B603
@@ -232,7 +240,7 @@ async def run(executable: Path, *, review: bool = False) -> None:
                         counter_matches, state, applied=False
                     )
                 )
-                await transport(child.pid, state, review=review)
+                await transport(child.pid, state, review=review, catalog=catalog)
                 require(condition=child.poll() is None)
                 require(
                     condition=await asyncio.to_thread(
@@ -252,12 +260,20 @@ def main(argv: list[str] | None = None) -> None:
     parser = Parser()
     parser.add_argument("--test-app", type=Path, required=True)
     parser.add_argument("--allow-test-window", action="store_true", required=True)
-    parser.add_argument("--local-review", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--local-review", action="store_true")
+    mode.add_argument("--catalog", action="store_true")
     args = parser.parse_args(argv)
     if sys.platform != "darwin":
         parser.exit(1, "selected_checkbox_smoke_unsupported_platform\n")
     try:
-        asyncio.run(run(args.test_app.resolve(strict=True), review=args.local_review))
+        asyncio.run(
+            run(
+                args.test_app.resolve(strict=True),
+                review=args.local_review,
+                catalog=args.catalog,
+            )
+        )
     except Exception:  # noqa: BLE001 -- never expose raw UI data or private paths.
         parser.exit(1, "selected_checkbox_smoke_failed\n")
     sys.stdout.write("selected_checkbox_smoke_passed\n")
