@@ -204,8 +204,12 @@ receipt после approval заново проверяются policy, identity
 grant и exact baseline. Любое отличие baseline даёт `content_changed`, даже
 если новый текст уже равен desired. В этом случае нужен новый snapshot и grant.
 
-`apply` атомарно потребляет совпадающий plan до первого await. Любой исход
-допущенной попытки, включая cancel/denied/stale, не восстанавливает этот plan.
+`apply` атомарно потребляет совпадающий plan до первого await. При свободном
+admission без pending совпадающий plan потребляется раньше
+проверки уже установленного cancellation Event. Такой вызов даёт
+`cancelled/not_sent`; повтор с новым Event — `stale`, writer calls 0. Любой
+исход допущенной попытки, включая cancel/denied/stale, не восстанавливает plan.
+Busy, pending и чужой plan ID не потребляют другую действительную capability.
 Чужой ID не потребляет другой live plan. Без pending повтор даёт `stale`.
 При pending любой новый запрос записи получает `pending_review` до проверки
 plan ID; после reconciliation старый plan всё равно даёт `stale`.
@@ -242,7 +246,12 @@ plan ID; после reconciliation старый plan всё равно даёт 
    и не обещание атомарности внешнего отзыва policy.
 5. ACK не успех. После завершения writer необходим fresh independent read
    exact identity и exact desired. Повторно проверяются policy, grant, TTL,
-   deadline и отмена. Только затем возможен `confirmed`.
+   deadline и отмена. Эти final guards повторяются также вызывающей стороной
+   после завершения worker и до публикации терминального результата. Между
+   ними и публикацией нет await. Отзыв policy/grant или истечение TTL в окне
+   worker-completed→owner-resumed не разрешает поздний успех: после dispatch
+   результат unknown с pending, до dispatch — соответствующий not_sent.
+   Только затем возможен `confirmed`.
 
 Контекст worker содержит приватный монотонный stop latch, dispatch flag
 и удерживаемую task. При любом терминальном отказе до dispatch, если worker
