@@ -84,12 +84,12 @@ Epoch обозначает lifetime локального binding. Это не UT
 Чужая/согласованная неизвестная pair и попытка constructor override не дают claim.
 Перезапуск процесса или новый native epoch требует нового явного binding.
 
-Factory фиксирует owner thread. Clock.__call__ и translate_owner_deadlines
+Factory фиксирует owner thread. `Clock.__call__` и translate_owner_deadlines
 исполняются на этом thread; неверный thread даёт fixed error / DomainUnavailable
 соответственно. Factory не требует активного event loop. Generic Clock contract
 не меняется: affinity относится только к этому concrete owner clock.
 Native_now допускается на owner и native threads. Он читает concrete backend,
-**никогда не вызывает owner Clock.__call__**, policy, approval или Event.
+**никогда не вызывает owner `Clock.__call__`**, policy, approval или Event.
 
 Backend context сериализует короткое чтение builtin reader и проверку last sample.
 Native reads не удерживают permit/selection lock и не ждут owner callback/Future.
