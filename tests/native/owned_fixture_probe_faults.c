@@ -166,5 +166,102 @@ int main(void) {
     assert(lost && r.unknown && !strcmp(r.reason, "cleanup_unknown"));
     cleanup_child(&c, 99, 0, lost);
     assert(fake_kills == 0 && fake_waits == 0 && r.active == 1 && r.reaped == 0);
+    LoadedAPI lifetime_owner = {0};
+    reset_fakes(); reset_loader();
+    r = (Result){.resources_closed = 1};
+    assert(execute_probe(&lifetime_owner, &fake_loader_ops, &api, 3, invalid, &r) == 1);
+    assert(!strcmp(r.reason, "input") && loader_opens == 0);
+
+    reset_loader();
+    char *bad_root[] = {"/private/test/R", "runtime_observations", "relative", NULL};
+    r = (Result){.resources_closed = 1};
+    assert(execute_probe(&lifetime_owner, &fake_loader_ops, &api, 3, bad_root, &r) == 1);
+    assert(loader_opens == 0 && !strcmp(r.reason, "input"));
+    char *bad_utf8[] = {"/private/test/R", "runtime_observations", "/bad\xed\xa0\x80", NULL};
+    r = (Result){.resources_closed = 1};
+    assert(execute_probe(&lifetime_owner, &fake_loader_ops, &api, 3, bad_utf8, &r) == 1 && loader_opens == 0);
+    extern char **environ;
+    char **saved_environment = environ;
+    environ = loader_extra_environment;
+    r = (Result){.resources_closed = 1};
+    assert(execute_probe(&lifetime_owner, &fake_loader_ops, &api, 3, valid, &r) == 1);
+    assert(loader_opens == 0 && !strcmp(r.reason, "input"));
+    environ = saved_environment;
+
+    /* Admission is once, before a synthetic initializer mutates own env. */
+    reset_loader(); loader_mutate_environment = 1;
+    r = (Result){.resources_closed = 1};
+    assert(execute_probe(&lifetime_owner, &fake_loader_ops, &api, 3, valid, &r) == 1);
+    environ = saved_environment;
+    assert(!strcmp(r.reason, "api") && loader_opens == 2 && loader_closes == 2);
+    assert(loader_close_trace[0] == 902 && loader_close_trace[1] == 901);
+
+    for (int missing = 1; missing <= 21; ++missing) {
+        reset_loader(); loader_fail_symbol = missing;
+        LoadedAPI owned = {0}; r = (Result){.resources_closed = 1};
+        assert(!load_frameworks(&owned, &fake_loader_ops, &api));
+        assert(!owned.ready && loader_symbols == missing);
+        retire_frameworks(&owned, &fake_loader_ops, &r);
+        assert(loader_closes == 2 && !r.unknown);
+        retire_frameworks(&owned, &fake_loader_ops, &r);
+        assert(loader_closes == 2);
+    }
+    for (int which = 1; which <= 2; ++which) {
+        reset_loader(); loader_fail_open = which;
+        LoadedAPI owned = {0}; r = (Result){.resources_closed = 1};
+        assert(!load_frameworks(&owned, &fake_loader_ops, &api));
+        retire_frameworks(&owned, &fake_loader_ops, &r);
+        assert(loader_closes == which - 1 && loader_symbols == 0);
+    }
+    for (int which = 1; which <= 2; ++which) {
+        reset_loader(); loader_null_value = which;
+        LoadedAPI owned = {0}; r = (Result){.resources_closed = 1};
+        assert(!load_frameworks(&owned, &fake_loader_ops, &api));
+        retire_frameworks(&owned, &fake_loader_ops, &r);
+        assert(loader_closes == 2);
+    }
+    reset_loader(); loader_alias = 1;
+    LoadedAPI owned = {0}; r = (Result){.resources_closed = 1};
+    owned = (LoadedAPI){0};
+    assert(load_frameworks(&owned, &fake_loader_ops, &api));
+    assert(owned.api.code_unique_key == loader_unique_value &&
+        owned.api.dictionary_keys == &loader_keys && owned.api.dictionary_values == &loader_values);
+    retire_frameworks(&owned, &fake_loader_ops, &r);
+    assert(loader_closes == 2 && loader_close_trace[0] == 901 && loader_close_trace[1] == 901);
+    assert(owned.retired && !owned.ready && !owned.api.CFRelease);
+
+    reset_loader(); loader_close_failure = 1;
+    r = (Result){.resources_closed = 1, .self_ok = 1};
+    owned = (LoadedAPI){0};
+    assert(load_frameworks(&owned, &fake_loader_ops, &api));
+    retire_frameworks(&owned, &fake_loader_ops, &r);
+    retire_frameworks(&owned, &fake_loader_ops, &r);
+    assert(r.unknown && !r.resources_closed && r.self_ok && loader_closes == 2);
+
+    reset_loader(); r = (Result){.resources_closed = 1};
+    owned = (LoadedAPI){0};
+    assert(load_frameworks(&owned, &fake_loader_ops, &api));
+    c.api = &owned.api;
+    release_ref(&c, (CFTypeRef)(uintptr_t)101);
+    int releases_before_close = fake_cf_releases;
+    retire_frameworks(&owned, &fake_loader_ops, &r);
+    assert(loader_closes == 2 && loader_cf_releases_at_close == releases_before_close);
+
+    reset_loader(); fake_release_failure = 1;
+    r = (Result){.resources_closed = 1};
+    owned = (LoadedAPI){0};
+    assert(load_frameworks(&owned, &fake_loader_ops, &api));
+    c.api = &owned.api;
+    release_ref(&c, (CFTypeRef)(uintptr_t)101);
+    assert(r.cf_uncertain && r.unknown);
+    retire_frameworks(&owned, &fake_loader_ops, &r);
+    retire_frameworks(&owned, &fake_loader_ops, &r);
+    assert(loader_closes == 0 && owned.retired && !owned.api.CFRelease && !owned.ready);
+    assert(owned.handles[0] && owned.handles[1] && !r.resources_closed);
+    int opens_before_reuse = loader_opens;
+    Result reuse = {.resources_closed = 1};
+    assert(execute_probe(&owned, &fake_loader_ops, &api, 3, valid, &reuse) == 1);
+    assert(loader_opens == opens_before_reuse && !strcmp(reuse.reason, "ownership"));
+    assert(owned.handles[0] && owned.handles[1] && owned.retired);
     return 0;
 }

@@ -35,7 +35,8 @@ static OSStatus fake_static(CFURLRef url, SecCSFlags flags, SecStaticCodeRef *ou
     *out = (fake_partial_static || fake_full_requirement) ? (SecStaticCodeRef)(uintptr_t)202 : NULL;
     return fake_full_requirement ? errSecSuccess : errSecParam;
 }
-static int fake_release(CFTypeRef ref) {
+static int fake_release(const CuaAPI *api, CFTypeRef ref) {
+    (void)api;
     uintptr_t value = (uintptr_t)ref;
     assert(value >= 101 && value <= 505 && value % 101 == 0);
     ++fake_ref_counts[value / 101];
@@ -170,4 +171,97 @@ static void reset_fakes(void) {
     memset(fake_ref_counts, 0, sizeof fake_ref_counts);
     memset(fake_closed, 0, sizeof fake_closed);
 }
+
+/* Loader fakes: all symbols are synthetic and correctly typed. */
+static int loader_opens, loader_closes, loader_symbols, loader_fail_open;
+static int loader_fail_symbol, loader_alias, loader_close_failure, loader_null_value;
+static int loader_close_trace[2], loader_cf_releases_at_close, loader_mutate_environment;
+static char *loader_extra_environment[] = {"PATH=/usr/bin:/bin", "LANG=C", "LC_ALL=C", "TZ=UTC", "EXTRA=blocked", NULL};
+static CFStringRef loader_unique_value = (CFStringRef)(uintptr_t)707;
+static CFStringRef loader_audit_value = (CFStringRef)(uintptr_t)808;
+static const CFDictionaryKeyCallBacks loader_keys = {0};
+static const CFDictionaryValueCallBacks loader_values = {0};
+static void loader_release_void(CFTypeRef ref) { (void)ref; }
+static CFDataRef loader_data(CFAllocatorRef a, const UInt8 *p, CFIndex n) {
+    (void)a; (void)p; (void)n; return NULL;
+}
+static CFDictionaryRef loader_dictionary(CFAllocatorRef a, const void **keys,
+    const void **values, CFIndex count, const CFDictionaryKeyCallBacks *k,
+    const CFDictionaryValueCallBacks *v) {
+    (void)a; (void)keys; (void)values; (void)count; (void)k; (void)v; return NULL;
+}
+static OSStatus loader_static_check(SecStaticCodeRef c, SecCSFlags f, SecRequirementRef r) {
+    (void)c; (void)f; (void)r; return errSecParam;
+}
+static OSStatus loader_self(SecCSFlags flags, SecCodeRef *out) {
+    (void)flags; *out = NULL; return errSecParam;
+}
+static OSStatus loader_guest(SecCodeRef h, CFDictionaryRef d, SecCSFlags f, SecCodeRef *out) {
+    (void)h; (void)d; (void)f; *out = NULL; return errSecParam;
+}
+static OSStatus loader_dynamic_check(SecCodeRef c, SecCSFlags f, SecRequirementRef r) {
+    (void)c; (void)f; (void)r; return errSecParam;
+}
+static void *loader_open(const char *path, int flags) {
+    ++loader_opens;
+    if (loader_mutate_environment) { extern char **environ; environ = loader_extra_environment; }
+    assert(flags == (RTLD_NOW | RTLD_LOCAL));
+    assert(strcmp(path, loader_opens == 1 ?
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation" :
+        "/System/Library/Frameworks/Security.framework/Security") == 0);
+    if (loader_opens == loader_fail_open) return NULL;
+    return (void *)(uintptr_t)(loader_alias ? 901 : 900 + loader_opens);
+}
+static void *loader_symbol(void *handle, const char *name) {
+    assert(handle == (void *)(uintptr_t)901 || handle == (void *)(uintptr_t)902);
+    ++loader_symbols;
+    if (loader_symbols == loader_fail_symbol) return NULL;
+#define CUA_SYMBOL(symbol, function) \
+    if (!strcmp(name, #symbol)) { __typeof__(&symbol) typed = function; return (void *)typed; }
+    CUA_SYMBOL(CFRelease, loader_release_void)
+    CUA_SYMBOL(CFURLCreateFromFileSystemRepresentation, fake_url)
+    CUA_SYMBOL(CFStringCreateWithCString, fake_string)
+    CUA_SYMBOL(CFDictionaryCreate, loader_dictionary)
+    CUA_SYMBOL(CFDataCreate, loader_data)
+    CUA_SYMBOL(CFDictionaryGetValue, fake_dictionary_value)
+    CUA_SYMBOL(CFGetTypeID, fake_type_id)
+    CUA_SYMBOL(CFDataGetTypeID, fake_data_type)
+    CUA_SYMBOL(CFDataGetLength, fake_data_length)
+    CUA_SYMBOL(CFDataGetBytePtr, fake_data_bytes)
+    CUA_SYMBOL(SecStaticCodeCreateWithPath, fake_static)
+    CUA_SYMBOL(SecCodeCopySigningInformation, fake_signing)
+    CUA_SYMBOL(SecRequirementCreateWithString, fake_requirement_error)
+    CUA_SYMBOL(SecStaticCodeCheckValidity, loader_static_check)
+    CUA_SYMBOL(SecCodeCopySelf, loader_self)
+    CUA_SYMBOL(SecCodeCopyGuestWithAttributes, loader_guest)
+    CUA_SYMBOL(SecCodeCheckValidity, loader_dynamic_check)
+#undef CUA_SYMBOL
+    if (!strcmp(name, "kSecCodeInfoUnique")) {
+        if (loader_null_value == 1) loader_unique_value = NULL;
+        return &loader_unique_value;
+    }
+    if (!strcmp(name, "kSecGuestAttributeAudit")) {
+        if (loader_null_value == 2) loader_audit_value = NULL;
+        return &loader_audit_value;
+    }
+    if (!strcmp(name, "kCFTypeDictionaryKeyCallBacks")) return (void *)&loader_keys;
+    if (!strcmp(name, "kCFTypeDictionaryValueCallBacks")) return (void *)&loader_values;
+    assert(0); return NULL;
+}
+static int loader_close(void *handle) {
+    assert(loader_closes < 2);
+    loader_cf_releases_at_close = fake_cf_releases;
+    loader_close_trace[loader_closes++] = (int)(uintptr_t)handle;
+    return loader_closes == loader_close_failure ? -1 : 0;
+}
+static const LoaderOps fake_loader_ops = {loader_open, loader_symbol, loader_close};
+static void reset_loader(void) {
+    loader_opens = loader_closes = loader_symbols = loader_fail_open = 0;
+    loader_fail_symbol = loader_alias = loader_close_failure = loader_null_value = 0;
+    loader_cf_releases_at_close = loader_mutate_environment = 0;
+    loader_unique_value = (CFStringRef)(uintptr_t)707;
+    loader_audit_value = (CFStringRef)(uintptr_t)808;
+    memset(loader_close_trace, 0, sizeof loader_close_trace);
+}
+
 #endif

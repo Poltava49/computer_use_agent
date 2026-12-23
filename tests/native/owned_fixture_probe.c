@@ -4,6 +4,7 @@
 #include <Security/Security.h>
 #include <bsm/libbsm.h>
 #include <fcntl.h>
+#include <dlfcn.h>
 #include <mach/mach.h>
 #include <mach/task_info.h>
 #include <signal.h>
@@ -14,7 +15,7 @@
 #include <sys/stat.h>
 #include <sys/wait.h>
 
-#define CUA_APIS(X) \
+#define CUA_SYSTEM_APIS(X) \
     X(calloc) X(free) X(close) X(pipe) X(fcntl) X(open) X(read) X(write) \
     X(poll) X(kill) X(waitpid) X(waitid) X(kqueue) X(kevent) X(lstat) \
     X(clock_gettime) X(sigaction) X(posix_spawn) \
@@ -22,26 +23,36 @@
     X(posix_spawn_file_actions_adddup2) X(posix_spawn_file_actions_addclose) \
     X(posix_spawnattr_init) X(posix_spawnattr_destroy) X(posix_spawnattr_setflags) \
     X(mach_port_allocate) X(mach_port_insert_right) X(mach_port_mod_refs) \
-    X(mach_port_deallocate) X(mach_msg) X(task_name_for_pid) X(task_info) \
-    X(CFURLCreateFromFileSystemRepresentation) X(CFStringCreateWithCString) \
+    X(mach_port_deallocate) X(mach_msg) X(task_name_for_pid) X(task_info)
+
+#define CUA_CF_APIS(X) \
+    X(CFRelease) X(CFURLCreateFromFileSystemRepresentation) X(CFStringCreateWithCString) \
     X(CFDictionaryCreate) X(CFDataCreate) X(CFDictionaryGetValue) \
-    X(CFGetTypeID) X(CFDataGetTypeID) X(CFDataGetLength) X(CFDataGetBytePtr) \
+    X(CFGetTypeID) X(CFDataGetTypeID) X(CFDataGetLength) X(CFDataGetBytePtr)
+
+#define CUA_SEC_APIS(X) \
     X(SecStaticCodeCreateWithPath) X(SecCodeCopySigningInformation) \
     X(SecRequirementCreateWithString) X(SecStaticCodeCheckValidity) \
     X(SecCodeCopySelf) X(SecCodeCopyGuestWithAttributes) X(SecCodeCheckValidity)
 
-typedef struct {
+typedef struct CuaAPI CuaAPI;
+struct CuaAPI {
 #define CUA_FIELD(name) __typeof__(&name) name;
-    CUA_APIS(CUA_FIELD)
+    CUA_SYSTEM_APIS(CUA_FIELD)
+    CUA_CF_APIS(CUA_FIELD)
+    CUA_SEC_APIS(CUA_FIELD)
 #undef CUA_FIELD
-    int (*release_cf)(CFTypeRef);
-} CuaAPI;
+    int (*release_cf)(const CuaAPI *, CFTypeRef);
+    CFStringRef code_unique_key, guest_audit_key;
+    const CFDictionaryKeyCallBacks *dictionary_keys;
+    const CFDictionaryValueCallBacks *dictionary_values;
+};
 
 #ifndef CUA_PROBE_TESTING
-static int native_release_cf(CFTypeRef ref) { CFRelease(ref); return 1; }
+static int native_release_cf(const CuaAPI *api, CFTypeRef ref) { api->CFRelease(ref); return 1; }
 static const CuaAPI native_api = {
 #define CUA_NATIVE(name) .name = name,
-    CUA_APIS(CUA_NATIVE)
+    CUA_SYSTEM_APIS(CUA_NATIVE)
 #undef CUA_NATIVE
     .release_cf = native_release_cf
 };
@@ -49,7 +60,7 @@ static const CuaAPI native_api = {
 
 typedef struct {
     int self_ok, other_ok, same_ok, spawned, reaped, active, execs;
-    int resources_closed, unknown;
+    int resources_closed, unknown, cf_uncertain;
     const char *reason;
 } Result;
 
@@ -75,7 +86,9 @@ static void uncertain(Context *c) {
     c->result->reason = "cleanup_unknown";
 }
 static void release_ref(Context *c, CFTypeRef ref) {
-    if (ref && !c->api->release_cf(ref)) uncertain(c);
+    if (ref && !c->api->release_cf(c->api, ref)) {
+        c->result->cf_uncertain = 1; uncertain(c);
+    }
 }
 static void close_fd(Context *c, int *fd) {
     if (*fd < 0) return;
@@ -137,7 +150,7 @@ static SecRequirementRef requirement(Context *c, const char *path) {
     if (!url || c->api->SecStaticCodeCreateWithPath(url, 0, &code) != errSecSuccess ||
         !code || c->api->SecCodeCopySigningInformation(code, 0, &info) != errSecSuccess ||
         !info) goto done;
-    CFDataRef identity = c->api->CFDictionaryGetValue(info, kSecCodeInfoUnique);
+    CFDataRef identity = c->api->CFDictionaryGetValue(info, c->api->code_unique_key);
     if (!identity || c->api->CFGetTypeID(identity) != c->api->CFDataGetTypeID()) goto done;
     CFIndex length = c->api->CFDataGetLength(identity);
     if (length <= 0 || length > 64) goto done;
@@ -182,10 +195,10 @@ static int dynamic_check(Context *c, audit_token_t token, SecRequirementRef req,
     SecCodeRef code = NULL;
     int ok = 0;
     if (data) {
-        const void *keys[] = {kSecGuestAttributeAudit};
+        const void *keys[] = {c->api->guest_audit_key};
         const void *values[] = {data};
         attrs = c->api->CFDictionaryCreate(NULL, keys, values, 1,
-            &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+            c->api->dictionary_keys, c->api->dictionary_values);
     }
     if (attrs && c->api->SecCodeCopyGuestWithAttributes(NULL, attrs, 0, &code) ==
         errSecSuccess && code) {
@@ -437,22 +450,26 @@ done:
     return ok && !c->result->unknown;
 }
 
-static int run_probe(const CuaAPI *api, int argc, char **argv, Result *r) {
-    Context *c = NULL;
+static int admit_probe(int argc, char **argv, Result *r) {
     if (argc != 3 || strcmp(argv[1], "runtime_observations") || !cua_valid_root(argv[2])) {
-        r->reason = "input"; return 1;
+        r->reason = "input"; return 0;
     }
     char expected[CUA_ROOT_MAX + 16];
     int name_length = snprintf(expected, sizeof expected, "%s/R", argv[2]);
     if (name_length < 0 || (size_t)name_length >= sizeof expected ||
         strcmp(argv[0], expected) || !cua_valid_environment()) {
-        r->reason = "input"; return 1;
+        r->reason = "input"; return 0;
     }
+    return 1;
+}
+static int run_admitted(const CuaAPI *api, const char *root, double batch_end, Result *r) {
+    Context *c = NULL;
     c = api->calloc(1, sizeof *c);
     if (!c) { r->reason = "api"; return 1; }
-    c->api = api; c->result = r; c->root = argv[2];
+    c->api = api; c->result = r; c->root = root;
     double start = now_time(c);
-    c->batch_end = start + 25;
+    c->batch_end = batch_end;
+    if (start >= batch_end) { fail(c, "deadline"); goto done; }
     struct stat value;
     if (start < 0 || api->lstat(c->root, &value) || !S_ISDIR(value.st_mode)) {
         fail(c, "input"); goto done;
@@ -486,10 +503,117 @@ done:
        explicitly established unsupported profile, never inferred from api. */
     return 1;
 }
+typedef struct {
+    __typeof__(&dlopen) open;
+    __typeof__(&dlsym) symbol;
+    __typeof__(&dlclose) close;
+} LoaderOps;
+
+typedef struct {
+    CuaAPI api;
+    void *handles[2];
+    unsigned char close_attempted[2];
+    int ready, retired;
+} LoadedAPI;
+
+#ifndef CUA_PROBE_TESTING
+static const LoaderOps native_loader_ops = {dlopen, dlsym, dlclose};
+#endif
+
+static int load_frameworks(LoadedAPI *owned, const LoaderOps *loader,
+                           const CuaAPI *base) {
+    if (owned->handles[0] || owned->handles[1] || owned->ready || owned->retired) return 0;
+    owned->api = *base;
+    const char *paths[2] = {
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        "/System/Library/Frameworks/Security.framework/Security"
+    };
+    for (int i = 0; i < 2; ++i) {
+        owned->handles[i] = loader->open(paths[i], RTLD_NOW | RTLD_LOCAL);
+        if (!owned->handles[i]) return 0;
+    }
+#define CUA_RESOLVE_CF(name) \
+    owned->api.name = (__typeof__(owned->api.name))loader->symbol(owned->handles[0], #name); \
+    if (!owned->api.name) return 0;
+    CUA_CF_APIS(CUA_RESOLVE_CF)
+#undef CUA_RESOLVE_CF
+#define CUA_RESOLVE_SEC(name) \
+    owned->api.name = (__typeof__(owned->api.name))loader->symbol(owned->handles[1], #name); \
+    if (!owned->api.name) return 0;
+    CUA_SEC_APIS(CUA_RESOLVE_SEC)
+#undef CUA_RESOLVE_SEC
+    const CFStringRef *unique = loader->symbol(owned->handles[1], "kSecCodeInfoUnique");
+    if (!unique || !*unique) return 0;
+    owned->api.code_unique_key = *unique;
+    const CFStringRef *audit = loader->symbol(owned->handles[1], "kSecGuestAttributeAudit");
+    if (!audit || !*audit) return 0;
+    owned->api.guest_audit_key = *audit;
+    owned->api.dictionary_keys = loader->symbol(owned->handles[0],
+                                               "kCFTypeDictionaryKeyCallBacks");
+    if (!owned->api.dictionary_keys) return 0;
+    owned->api.dictionary_values = loader->symbol(owned->handles[0],
+                                                 "kCFTypeDictionaryValueCallBacks");
+    if (!owned->api.dictionary_values) return 0;
+    owned->ready = 1;
+    return 1;
+}
+static void retire_frameworks(LoadedAPI *owned, const LoaderOps *loader, Result *r) {
+    if (owned->retired) return;
+    owned->retired = 1;
+    owned->ready = 0;
+    memset(&owned->api, 0, sizeof owned->api);
+    if (r->cf_uncertain) {
+        r->unknown = 1; r->resources_closed = 0; r->reason = "cleanup_unknown";
+        return; /* Keep possibly live CF objects' code/data mapped. */
+    }
+    for (int i = 1; i >= 0; --i) {
+        if (!owned->handles[i] || owned->close_attempted[i]) continue;
+        owned->close_attempted[i] = 1;
+        if (loader->close(owned->handles[i]) != 0) {
+            r->unknown = 1; r->resources_closed = 0; r->reason = "cleanup_unknown";
+        }
+    }
+}
+static int execute_probe(LoadedAPI *owned, const LoaderOps *loader, const CuaAPI *base,
+                          int argc, char **argv, Result *r) {
+    if (owned->handles[0] || owned->handles[1] || owned->ready || owned->retired) {
+        r->reason = "ownership"; return 1;
+    }
+    if (!admit_probe(argc, argv, r)) return 1;
+    char root[CUA_ROOT_MAX + 1];
+    memcpy(root, argv[2], strlen(argv[2]) + 1);
+    struct timespec started;
+    if (base->clock_gettime(CLOCK_MONOTONIC, &started)) { r->reason = "api"; return 1; }
+    double batch_end = (double)started.tv_sec + (double)started.tv_nsec / 1e9 + 25;
+    int code = 1;
+    if (!load_frameworks(owned, loader, base)) r->reason = "api";
+    else code = run_admitted(&owned->api, root, batch_end, r);
+    retire_frameworks(owned, loader, r);
+    if (code == 0 && !r->unknown) {
+        struct timespec finished;
+        if (base->clock_gettime(CLOCK_MONOTONIC, &finished)) { r->reason = "api"; code = 1; }
+        else if ((double)finished.tv_sec + (double)finished.tv_nsec / 1e9 >= batch_end) {
+            r->reason = "deadline"; code = 1;
+        }
+    }
+    return r->unknown ? 1 : code;
+}
+
+#ifdef CUA_PROBE_TESTING
+static int run_probe(const CuaAPI *api, int argc, char **argv, Result *r) {
+    if (!admit_probe(argc, argv, r)) return 1;
+    struct timespec start;
+    if (api->clock_gettime(CLOCK_MONOTONIC, &start)) { r->reason = "api"; return 1; }
+    double end = (double)start.tv_sec + (double)start.tv_nsec / 1e9 + 25;
+    return run_admitted(api, argv[2], end, r);
+}
+#endif
+
 #ifndef CUA_PROBE_TESTING
 int main(int argc, char **argv) {
     Result r = {.resources_closed = 1};
-    int code = run_probe(&native_api, argc, argv, &r);
+    LoadedAPI owned = {0}; /* Includes retained uncertain leases until process exit. */
+    int code = execute_probe(&owned, &native_loader_ops, &native_api, argc, argv, &r);
     const char *status = code == 0 ? "passed" : code == 2 ? "unavailable" : "failed";
     printf("{\"schema_version\":1,\"stage\":\"runtime_observations\","
         "\"status\":\"%s\",\"reason\":\"%s\",\"self_case_passed\":%s,"
