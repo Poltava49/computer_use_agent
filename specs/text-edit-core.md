@@ -1,7 +1,7 @@
 # Ядро подтверждённой замены текста — issue #48
 
 Статус: проект спецификации для независимого ревью. Реализация не разрешена
-до решения временного контракта в разделе «Решение до кода» и обновления issue.
+до принятия временного и ресурсного контрактов ниже и обновления issue.
 База: контракты #42, commit `cea5e10`. Существующие bool/window схемы и движок
 `Session` не меняются.
 
@@ -16,8 +16,9 @@
 Поддерживается одна операция: полная замена текста. Desired text подчиняется
 `TextProposal`: точный `str`, до 4096 scalar values и 16384 байтов UTF-8;
 пустая строка допустима. Нет trim, Unicode-нормализации или преобразования
-переносов. Длинный исходный baseline сам по себе не запрещает замену коротким
-текстом: граница proposal не становится скрытым ограничением текущего поля.
+переносов. Граница proposal не становится ограничением текущего поля:
+baseline длиной 4097 символов разрешён. Для приватного чтения предлагается
+отдельная явная граница ниже; она требует принятия до кода.
 
 ## Решение до кода: человек и временные границы
 
@@ -50,6 +51,37 @@
 `now >= deadline` означает истечение. Системные async ожидания дополнительно
 ограничены реальным timeout. После каждого await часы и допуски проверяются
 повторно. Уже истёкший бюджет нельзя восстановить поздним успешным ответом.
+
+В человеческой фазе ожидание решения состязается с `cancelled.wait()`.
+При отмене ядро просыпается сразу после доставки Event, инвалидирует nonce
+и публикует `cancelled/not_sent`; оно не ждёт 300 секунд или возврата approval.
+Одновременное завершение approval и отмены разрешается в пользу отмены.
+Внешняя отмена задачи имеет тот же эффект. Поздний grant не возобновляет фазу.
+Без отдельного асинхронного сигнала policy revocation обнаруживается при
+возврате из await и перед действием; мгновенный детектор отзыва не обещается.
+
+## Решение до кода: граница приватного acquisition
+
+Предлагается отдельный ресурсный контракт: каждый baseline, prewrite read,
+verifier read и reconciliation read ограничен 65536 Unicode scalar values
+и 262144 байтами UTF-8. Это **новая явная граница** ещё не принятой спецификации
+issue #48, а не исправление теста и не молчаливое усиление requires.
+Она должна быть утверждена вместе с AC issue до реализации.
+
+Baseline 4097 и baseline ровно 65536 scalar values разрешены, включая строку
+из 65536 supplementary-plane символов на 262144 байта. Более длинное значение
+даёт `unsupported` до dispatch; оно не передаётся в UI approval и наружу.
+После dispatch oversized verifier даёт `mismatch/unknown`; oversized
+reconciliation не снимает pending. Нельзя обрезать значение, сравнить префикс
+или выдать усечённый текст за полный baseline. Length/hash не выводятся наружу.
+
+Эти пределы ограничивают принятое ядром содержимое и локальную передачу
+в approval. Они не доказывают жёсткий общий memory budget ОС. Для будущего
+native порта отдельно нужны проверки длины CFString и ограничений выделения
+до копирования/декодирования. Сам вызов получения AX/CF attribute может уже
+создать объект полного размера в процессе ОС/приложения или bridge; данный
+контракт не обещает предотвратить такое выделение. Native acquisition требует
+собственной спецификации и проверок. В #48 проверяется fake boundary.
 
 ## Публичные методы и типы
 
@@ -97,8 +129,13 @@ Raw исключения и входные аргументы не прикре�
   или содержимое самого плана как доказательство. Цель остаётся та же.
 - `TextWriter.write(identity, desired_text)` получает exact удерживаемую цель
   и строку. Exact bool False допустим только при гарантии отсутствия эффекта.
-  True — только ACK. Неверный тип, исключение и потеря ответа после dispatch
-  не доказывают отсутствие эффекта.
+  True — только ACK. Dispatch означает фактический вход в этот порт с правом
+  начать эффект; создание coroutine/task не является dispatch. Перед входом
+  worker выполняет final guards без следующего await между ними и входом
+  в writer. Порт не откладывает отправку в скрытую незащищённую очередь.
+  Неверный тип, исключение и потеря ответа после dispatch не доказывают
+  отсутствие эффекта. Будущий порт с собственной очередью должен отдельно
+  сохранить эти guards на своей фактической границе исполнения.
 - `TextPolicy.allowed()` — синхронный актуальный допуск на чтение и запись.
   Отзыв не зависит от клиента или текста приложения.
 - `LocalApproval.request(private_request)` асинхронно получает exact target,
@@ -107,13 +144,17 @@ Raw исключения и входные аргументы не прикре�
   без нормализации, nonce, session и разрешение **однократной** выдачи плана
   с TTL10s после повторной проверки. Клиент не может передать grant/approved.
 - `LocalApproval.valid(grant)` проверяет актуальный отзыв синхронно; она
-  обязательна после await и непосредственно перед dispatch. Подмена target,
-  baseline, desired, nonce или generation в grant даёт `denied`.
+  обязательна после await и непосредственно перед dispatch. Одноразовая выдача
+  плана и отзыв grant — разные состояния. После успешной выдачи grant нельзя
+  использовать для второго плана, но `valid(grant)` остаётся True до отзыва:
+  она не означает «grant ещё не использован». Подмена target, baseline,
+  desired, nonce или generation в grant даёт `denied`.
 - Clock и cancellation signal внедряются. Никаких sleep по реальному времени
   в unit-тестах. Локальное подтверждение в #48 представлено fake gates.
 
-Private reading допускает exact scalar `str` без преобразований. Неверный
-тип и surrogate дают `unsupported`; содержимое не переносится в ошибку.
+Private reading допускает exact scalar `str` без преобразований в пределах
+отдельного acquisition bound. Неверный тип, surrogate и oversized значение
+дают `unsupported` до dispatch; содержимое не переносится в ошибку.
 Токен целевого объекта должен принадлежать session. Нельзя искать «такое же»
 поле по label, индексу, desired text или текущему active window.
 
@@ -178,12 +219,41 @@ plan ID; после reconciliation старый plan всё равно даёт 
 2. Только при `current == baseline == desired` возможен `already_set`.
    Для него обязательно **новое независимое чтение** verifier. При смене
    baseline в этой проверке возвращается `content_changed`, а не успех.
-3. Иначе создаётся не более одной writer task. Ссылка на task и pending state
-   устанавливаются атомарно до её возможного выполнения. С этого момента
-   исход считается потенциально затронувшим цель.
-4. ACK не успех. После завершения writer необходим fresh independent read
+3. Для возможной записи создаётся не более одной retained worker task.
+   Её создание не означает dispatch и не переводит эффект в unknown.
+   Worker начинает с повторной проверки stop latch, cancellation Event,
+   policy, grant, clock, TTL и binding удерживаемой цели. Затем он выполняет
+   fresh probe и fresh baseline read. После **каждого** await повторяются
+   guards, metadata/identity и baseline проверяются заново. Предварительное
+   чтение вызывающей задачи не заменяет проверку внутри worker.
+4. Непосредственно перед входом в writer повторяются final guards и exact
+   baseline; до writer после этих guards нет ни await, ни постановки нового
+   задания в очередь. Флаг dispatch меняется атомарно на этой границе, а не
+   при `create_task`. При одном event loop отмена не может вклиниться между
+   финальными синхронными guards и входом в writer. Это не CAS с приложением
+   и не обещание атомарности внешнего отзыва policy.
+5. ACK не успех. После завершения writer необходим fresh independent read
    exact identity и exact desired. Повторно проверяются policy, grant, TTL,
    deadline и отмена. Только затем возможен `confirmed`.
+
+Контекст worker содержит приватный монотонный stop latch, dispatch flag
+и удерживаемую task. При любом терминальном отказе до dispatch, если worker
+ещё не завершён, вызывающая сторона сначала ставит stop latch,
+затем публикует терминальный результат `not_sent`. Это включает внешнюю
+отмену, cancellation Event, budget, TTL и обнаруженный отзыв допуска.
+Очистка/повторная установка
+внешнего Event не снимает уже принятую отмену. Поздно запущенный worker видит
+latch и никогда не вызывает writer. То же правило действует, если worker
+ещё ожидает probe/read: после возврата await он обязан остановиться.
+
+До dispatch ошибка reader/worker даёт безопасный `unsupported/not_sent`,
+а изменение baseline — `content_changed/not_sent`. Отмена даёт
+`cancelled/not_sent`, budget — `budget/not_sent`, TTL — `stale/not_sent`.
+Наличие retained task само по себе не разрешает `unknown`. Только фактическая
+граница dispatch позволяет классификацию unknown и установку pending barrier.
+Task, остановленная до dispatch, остаётся удерживаемой до завершения для
+очистки, но не считается pending неизвестного эффекта. Пока она не завершена,
+cleanup admission barrier возвращает `busy`; новые worker не накапливаются.
 
 Если plan TTL истёк после dispatch, применённость неизвестна: `timeout/unknown`,
 не `stale/not_sent`. Любое истечение до dispatch даёт `stale/not_sent` для
@@ -227,16 +297,20 @@ permission/grant, reference/target, временные границы, metadata 
 
 ## Unknown, поздний worker и очистка
 
-Writer task защищена от отмены вызывающей задачи. Core не запускает повтор,
+Retained worker защищён от автоматической отмены вместе с вызывающей задачей.
+При pre-dispatch остановке его неизменяемый stop latch запрещает позднюю запись;
+после dispatch прерывание ожидания не доказывает остановку эффекта.
+Core не запускает повтор,
 не отбрасывает task и извлекает её позднее исключение без вывода текста.
 Опубликованный терминальный результат неизменяем: поздний ACK/desired не
 превращает `cancelled`/`timeout`/`mismatch` в успех.
 
 Каждый `unknown` сохраняет pending barrier. До безопасного reconciliation
 новая запись невозможна, даже если worker уже завершён. Read-only reconciliation
-происходит в `observe`: сначала ждёт только уже завершённый writer, затем
+происходит в `observe`: сначала проверяет завершение retained worker, затем
 выполняет независимое fresh read exact прежней цели под актуальным допуском.
-Если worker ещё работает, observe возвращает `pending_review` без новой пары.
+Если dispatched worker ещё работает, observe возвращает `pending_review`
+без новой пары. Pre-dispatch retiring worker даёт `busy`, не pending_review.
 
 Pending снимается только если worker завершён и independent read дал валидный
 plain-text reading той же цели. Текст может быть baseline, desired или третьим
@@ -249,7 +323,9 @@ plain-text reading той же цели. Текст может быть baseline
 Отмена/timeout человеческой фазы инвалидируют nonce/generation; поздний grant
 не может создать план. Незавершённый approval task не имеет доступа к writer.
 Его callback извлекает исключения; новое подтверждение не использует его grant.
-Ресурсный drain незавершённых задач обязателен для владельца session. Он не
+Незавершённая retiring task ограничена cleanup barrier: новые задачи не
+накапливаются. Ресурсный drain незавершённых задач обязателен владельцу session.
+Принудительное завершение чужого await не обещается. Он не
 меняет терминальный результат и не даёт разрешения на новую запись.
 
 ## AC и матрица проверок
@@ -263,7 +339,7 @@ plain-text reading той же цели. Текст может быть baseline
 | AC-02 | Строгий вход до портов | Wrong type/extra/coercion; reader/approval/writer calls 0 |
 | AC-03 | Полный exact локальный grant | Decline; wrong nonce/target/baseline/desired/session; revoked grant |
 | AC-04 | Snapshot TTL только admission | now<10; now==10; crossed while waiting; consumed replay |
-| AC-05 | Approval phase и бюджет | Подтверждение на 6s допустимо; на 300s budget; machine total 5s; no reset |
+| AC-05 | Approval phase и бюджет | Human6s допустимо; human300s budget; Event пробуждает без grant; machine total5s |
 | AC-06 | Plan TTL после approval | Выдача после human wait; TTL10; now==expires; crossing после каждого await |
 | AC-07 | Одноразовость и busy | Same plan concurrent/repeated; wrong ID не гасит другой; setter<=1 |
 | AC-08 | Baseline раньше already_set | current==desired!=baseline => content_changed, writes0; пустые/combining/CRLF |
@@ -271,15 +347,21 @@ plain-text reading той же цели. Текст может быть baseline
 | AC-10 | До/после dispatch | Все15исходов; exception/invalid ACK; policy/target/grant revocation |
 | AC-11 | Принятая отмена приоритетна | Cancel+ACK; cancel+False; cancel+matching verifier; outer task cancellation |
 | AC-12 | Pending и поздние задачи | Writer gated; no retries; late success immutable; third value reconciliation |
-| AC-13 | Защищённые и неверные данные | Secure/readonly/disabled/unsupported; surrogate baseline; long baseline allowed |
+| AC-13 | Защищённые и неверные данные | Secure/readonly/disabled/unsupported; surrogate; baseline4097 разрешён |
 | AC-14 | Диагностика без данных | repr/error/callback не содержат markers text/UUID/identity; fresh DTO outputs |
 | AC-15 | Граница установленного пакета | Isolated subprocess: observe→prepare→apply с fake ports; cancel/pending/reconcile |
 | AC-16 | Полная проверка | make check; независимое ревью; quality exact HEAD; пределы не ослаблены |
+| AC-17 | Task creation не dispatch | Cancel/policy/grant/TTL до worker entry; late entry writes0; probe/read gated; no hidden queue |
+| AC-18 | Приватный acquisition bound | 65536 scalar/262144 byte принят; 65537 отказ без approval; no truncate; oversized postread unknown |
+| AC-19 | Revocation и одноразовый grant | valid после issue True; second issue запрещён; revoke после issue запрещает write |
 
 ## Открытые решения для независимого ревью
 
 - Принять или явно заменить предложенную bounded approval phase 300s и
   исключение human wait из 5s машинного бюджета. Затем обновить AC issue #48.
+- Принять private acquisition bound 65536 scalar/262144 UTF-8 bytes и
+  обновить AC issue. Это отдельное осознанное изменение draft, не наследование
+  public desired bound и не обещание полного memory budget native API.
 - Подтвердить snapshot TTL admission и plan TTL с момента выдачи после approval.
   Без этого фиксированный `ttl_ms=10000` может ошибочно означать остаток времени.
 - Подтвердить union для prepare/observe: receipt/observation либо только
