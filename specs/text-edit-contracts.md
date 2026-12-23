@@ -72,3 +72,18 @@ AX read/set не предоставляет compare-and-swap. Проверка b
 правку пользователя между чтением и записью. Post-read не доказывает сохранность
 всех concurrent edits. Требования нельзя считать выполненными через усиление
 предусловий или предположение об отсутствии пользователя.
+
+## Связь AC с проверками
+
+| AC | Проверка |
+| --- | --- |
+| AC-01 | `test_invalid_identifiers`, `test_closed_frozen_contracts` |
+| AC-02 | `test_exact_text_roundtrip`, `test_invalid_text` |
+| AC-03 | `test_exact_fixed_ttl`, `test_closed_frozen_contracts` |
+| AC-04 | `test_full_outcome_table`, `test_forbid_every_other_outcome_combination` |
+| AC-05 | `test_closed_frozen_contracts`, `test_direct_outcome_types` |
+| AC-06 | `test_closed_frozen_contracts`, `test_private_fields_are_absent_from_repr` |
+| AC-07 | `test_installed_text_contract_roundtrip`, полный `make check` |
+
+При 4096 scalar values максимум UTF-8 составляет 16384 байта. Тест с 4096
+символами из supplementary plane достигает обеих границ одновременно.
