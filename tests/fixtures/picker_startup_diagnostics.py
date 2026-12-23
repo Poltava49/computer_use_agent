@@ -7,6 +7,7 @@ import asyncio
 import codecs
 import dataclasses
 import fcntl
+import json
 import os
 import re
 import threading
@@ -234,9 +235,29 @@ class StartupDiagnosticError(AssertionError):
         failure: FailureSnapshot | None,
         cleanup: CleanupSnapshot | None,
     ) -> None:
+        if failure is not None and type(failure) is not FailureSnapshot:
+            raise _invalid()
+        if cleanup is not None and type(cleanup) is not CleanupSnapshot:
+            raise _invalid()
+        failure_data = (
+            FailureSnapshot.from_dict(FailureSnapshot.to_dict(failure)).to_dict()
+            if failure is not None
+            else None
+        )
+        cleanup_data = (
+            CleanupSnapshot.from_dict(CleanupSnapshot.to_dict(cleanup)).to_dict()
+            if cleanup is not None
+            else None
+        )
+        note = json.dumps(
+            {"failure": failure_data, "cleanup": cleanup_data},
+            sort_keys=True,
+            separators=(",", ":"),
+        )
         super().__init__("Picker startup diagnostics failed")
         self.failure = failure
         self.cleanup = cleanup
+        self.add_note(note)
 
 
 class _OwnedChild(Protocol):

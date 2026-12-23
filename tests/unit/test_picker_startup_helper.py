@@ -7,8 +7,10 @@ import asyncio
 import dataclasses
 import fcntl
 import importlib.util
+import json
 import os
 import sys
+import traceback
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast
 
@@ -934,3 +936,106 @@ def test_cancel_close_does_not_invent_timeout() -> None:
         await asyncio.gather(observer.task, return_exceptions=True)
 
     asyncio.run(asyncio.wait_for(run(), 3))
+
+
+@pytest.mark.parametrize(
+    ("with_failure", "with_cleanup"),
+    [(True, True), (True, False), (False, True), (False, False)],
+)
+def test_error_traceback_has_one_closed_json_note(
+    *,
+    with_failure: bool,
+    with_cleanup: bool,
+) -> None:
+    data = _failure_data()
+    data.update(code="child_exit", exit_state="exit_observed", exit_code=17)
+    failure = _MODULE.FailureSnapshot.from_dict(data) if with_failure else None
+    cleanup = (
+        _MODULE.CleanupSnapshot(
+            1,
+            "error",
+            prompt_reader_closed=True,
+            stderr_joined=True,
+            exit_observer_joined=True,
+            owned_fds_closed=True,
+            sdk_unwind="error",
+            stderr_validation="passed",
+        )
+        if with_cleanup
+        else None
+    )
+    error = _MODULE.StartupDiagnosticError(failure, cleanup)
+    expected = {
+        "failure": failure.to_dict() if failure is not None else None,
+        "cleanup": cleanup.to_dict() if cleanup is not None else None,
+    }
+    notes = getattr(error, "__notes__", [])
+    assert notes == [json.dumps(expected, sort_keys=True, separators=(",", ":"))]
+    formatted = "".join(traceback.format_exception(error))
+    assert notes[0] in formatted
+    if with_failure:
+        assert '"code":"child_exit"' in formatted
+        assert '"exit_code":17' in formatted
+    assert _MARKER not in formatted
+    assert "CONFIRM" not in formatted
+    assert error.args == ("Picker startup diagnostics failed",)
+    assert str(error) == "Picker startup diagnostics failed"
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        "failure",
+        "cleanup",
+        "foreign_method",
+        "subclass",
+        "subclass_cleanup",
+        "exact_invalid",
+    ],
+)
+def test_error_rejects_nonexact_snapshots(wrong: str) -> None:
+    class Foreign:
+        def to_dict(self) -> dict[str, object]:
+            raise AssertionError
+
+    failure: object = None
+    cleanup: object = None
+    if wrong == "failure":
+        failure = _MARKER
+    elif wrong == "cleanup":
+        cleanup = {"SECRET": "SECRET"}
+    elif wrong == "foreign_method":
+        failure = Foreign()
+    elif wrong == "subclass":
+        derived = type(
+            "DerivedSnapshot",
+            (_MODULE.FailureSnapshot,),
+            {
+                "__annotations__": _MODULE.FailureSnapshot.__annotations__.copy(),
+            },
+        )
+        failure = derived(**_failure_data())
+    elif wrong == "subclass_cleanup":
+        derived = type(
+            "DerivedCleanup",
+            (_MODULE.CleanupSnapshot,),
+            {
+                "__annotations__": _MODULE.CleanupSnapshot.__annotations__.copy(),
+            },
+        )
+        cleanup = derived(
+            1,
+            "error",
+            prompt_reader_closed=True,
+            stderr_joined=True,
+            exit_observer_joined=True,
+            owned_fds_closed=True,
+            sdk_unwind="error",
+            stderr_validation="passed",
+        )
+    else:
+        failure = _MODULE.FailureSnapshot.from_dict(_failure_data())
+        object.__setattr__(failure, "code", _MARKER)
+    with pytest.raises(ValueError, match=r"^Invalid diagnostics$") as captured:
+        _MODULE.StartupDiagnosticError(failure, cleanup)
+    assert _MARKER not in "".join(traceback.format_exception_only(captured.value))
