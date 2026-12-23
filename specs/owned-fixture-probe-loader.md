@@ -71,8 +71,13 @@ NULL function pointer или частично принятой таблице. R
 
 Borrowed exported constants/callbacks и function pointers живут не дольше owned
 handles. Handles удерживаются до завершения orchestration и всех CF releases.
-Затем API table retired; handle records закрываются в обратном порядке, каждый
-ровно одной dlclose попыткой. Нельзя использовать таблицу после close или
+Если освобождение всех acquired CF refs подтверждено, API table retired;
+handle records закрываются в обратном порядке, каждый ровно одной dlclose
+попыткой. Если outcome хотя бы одного CF release неизвестен, handles сохраняются
+owned до завершения isolated R, без dlclose: возможно живые CF refs ещё требуют
+их code/data. Таблица retired, больше CF API не вызываются; результат
+failed/cleanup_unknown/resources_closed=false. Неизвестный CF release не retry.
+Сохранённые handles не выдаются за закрытые и не теряются из owned record. Нельзя использовать таблицу после close или
 повторять uncertain close. Successful dlclose означает release ссылки, не
 обещает физическую выгрузку system shared-cache image или bounded OS close.
 
@@ -86,13 +91,13 @@ child/resources кроме acquired handles. Уверенный close всех a
 
 | AC | Проверка |
 | --- | --- |
-| L-01 | Wrong argv/root/env отклоняются до fake loader call; exact4 без augmentation |
+| L-01 | Malformed argv/syntactic root/UTF8/env rejected до loader; FS checks позже |
 | L-02 | C0/link R/faults без framework flags; nm без CF/Sec undefined symbols |
 | L-03 | otool -L R/faults не содержит Security/CoreFoundation dependency |
 | L-04 | Every required symbol typed; fake constants/callbacks без real fallback |
 | L-05 | Fake partial open/resolution failure closes acquired handles1, spawn0 |
 | L-06 | Fake alias handles each +1 balanced; close failure1/no retry, unknown |
-| L-07 | All CF refs released до loader close; no API use after retirement |
+| L-07 | Confirmed CF release до dlclose; uncertain CF retains handles, table retired |
 | L-08 | Ранее failed fullfake не повторяется до exact code review/root command |
 
 C0/nm/otool проверяют artifact linkage, не выполняют native probe. Fake loader
