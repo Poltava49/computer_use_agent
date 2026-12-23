@@ -172,6 +172,15 @@ Primary failure и SDK unwind/cleanup сохраняются раздельно.
 постоянным message; raise происходит вне raw except context, без exception chain.
 Если primary отсутствовал, cleanup failure не получает выдуманный startup code.
 
+Стандартный traceback должен показывать закрытые snapshots. StartupDiagnosticError
+сохраняет постоянные message/args и добавляет ровно одну exception note:
+детерминированный JSON с exact keys failure и cleanup, значениями snapshot.to_dict
+либо null. Принимаются только exact FailureSnapshot/CleanupSnapshot, не subclasses
+и не произвольный to_dict. Размер ограничен фиксированными полями, enums и counts;
+raw данные, challenge, PID, путь и произвольный exception text в note не попадают.
+Unit проверяет именно traceback.format_exception: code/exit видимы, исходные
+markers отсутствуют, args постоянны, note одна; неверный snapshot даёт generic error.
+
 **No-more-FD-reader не зависит от async cleanup budget.** На success, failure
 и cancellation каждой phase await_prompt в синхронном finally отзывает active
 generation и вызывает remove_reader до любого await/return/raise. Отложенный
