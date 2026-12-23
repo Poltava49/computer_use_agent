@@ -47,11 +47,15 @@ diagnostic bounds и факт `executed_binaries=0`; никаких host identif
 Только после review источников и отдельной команды root:
 
 ```sh
-/usr/bin/env -i PATH=/usr/bin:/bin LANG=C LC_ALL=C TZ=UTC \
-  "$probe_root/probe_faults"
+.venv/bin/python -I -S - "$probe_root/probe_faults" <<'PYTHON'
+import subprocess, sys
+env = {"PATH": "/usr/bin:/bin", "LANG": "C", "LC_ALL": "C", "TZ": "UTC"}
+result = subprocess.run([sys.argv[1]], env=env, capture_output=True, timeout=30)
+assert result.returncode == 0 and result.stdout == b"" and result.stderr == b""
+PYTHON
 ```
 
-Ожидаются exit0 и пустые stdout/stderr. Внешний timeout максимум30s обязателен.
+Ожидаются exit0 и пустые stdout/stderr; wrapper ограничивает запуск30s.
 Fake build не вызывает real Mach/Security/shim fallback и не создаёт children.
 Этот результат относится к fake control flow, не к runtime observations.
 
@@ -61,14 +65,14 @@ A/B содержат одинаковые identifier `com.poltava49.computer-use
 CFBundleVersion `1`, CFBundleShortVersionString `1.0`, но различный код.
 
 ```sh
-/usr/bin/codesign --force --sign - \
+/usr/bin/codesign --force --sign - --timestamp=none \
   --identifier com.poltava49.computer-use-agent.probe "$probe_root/R"
-/usr/bin/codesign --force --sign - \
+/usr/bin/codesign --force --sign - --timestamp=none \
   --identifier com.poltava49.computer-use-agent.probe.sigchld \
   "$probe_root/sigchld_guard.dylib"
-/usr/bin/codesign --force --sign - \
+/usr/bin/codesign --force --sign - --timestamp=none \
   --identifier com.poltava49.computer-use-agent.fixture "$probe_root/A"
-/usr/bin/codesign --force --sign - \
+/usr/bin/codesign --force --sign - --timestamp=none \
   --identifier com.poltava49.computer-use-agent.fixture "$probe_root/B"
 /bin/cp -p "$probe_root/A" "$probe_root/A-copy"
 /usr/bin/cmp -s "$probe_root/A" "$probe_root/A-copy"
