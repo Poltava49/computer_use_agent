@@ -73,23 +73,34 @@ requires «все старые policy/approval implementations должны ув
 | AppSubject | asset: exact AssetIdentity, subject token; один выбранный asset |
 | TextSubject | identity: exact TextIdentity, baseline, desired, exact TextGrant, plan token, subject token; прежние scalar/UTF-8 bounds сохраняются |
 | PermitRecord | owner/lease/subject, request token, исходные deadline/expiry, stop-latch, phase, generation; в памяти authority |
-| AppAuthoritySource | owner loop, исходные LaunchPolicy и LaunchClock; object references, не bool snapshots |
-| TextAuthoritySource | owner loop, исходные TextPolicy, LocalApproval и Clock; object references, не bool snapshots |
-| StopSource | отдельный latched control accepted request; original Event читается только owner loop, consumed pulse сохраняется |
+| AppAuthoritySource | один owner loop и исходные exact references LaunchPolicy, LaunchClock; привязка неизменна |
+| TextAuthoritySource | один owner loop и исходные exact references TextPolicy, LocalApproval, Clock; привязка неизменна |
+| StopSource | owner loop, original Event либо None, необратимые consumed-event/task-cancel latches одного accepted request |
 | DispatchPermit[S] | непрозрачный фасад одного PermitRecord, отдельный на запрос, без constructor из DTO |
 | DispatchTicket | request/adapter ticket tokens; связывает одну queue-ready попытку с permit, не является разрешением |
-| AppReady | exact ticket и observed asset identity; running candidate отсутствует; helper registry generation приватна |
-| TextReady | exact ticket, fresh TextTargetInfo и полный bounded current baseline только при usable plain-text metadata |
+| AppReady | exact ticket, reading: ApplicationReading либо None; helper registry generation приватна |
+| TextReady | exact ticket, info: TextTargetInfo, reading: TextReading либо None; fresh evidence одной выбранной цели |
 | DispatchGrant[S] | owner-minted одноразовый claim receipt, exact permit/subject/ticket/generation и исходные сроки |
 | DispatchDenied[S] | owner-minted receipt закрытого unclaimed permit, exact permit/subject/ticket/generation и закрытый reason |
-| StopReceipt | exact permit/owner/generation и authoritative phase STOPPED/CLAIMED/UNDECIDED; не разрешает dispatch |
+| StopReceipt | exact permit/owner/generation и authoritative phase только STOPPED либо CLAIMED; не разрешает dispatch |
+| StopUnavailable / ReadStateUnavailable | фиксированный reason unavailable; отсутствие authoritative proof, не ledger phase и не denial receipt |
 | NativeStatus | thread-safe snapshot phase, latched stop и generation только этого permit; не копия live policy/approval |
-| NativeClockDomain | явная связка owner/native epoch, единиц, immutable исходных сроков и checked conversion; не произвольный generic Clock |
+| NativeInstant | exact domain token, epoch token, ticks: exact int в диапазоне 0…2**63-1; bool запрещён |
+| NativeDeadlines | request и expiry: NativeInstant одного domain/epoch; исходные абсолютные сроки |
+| DomainUnavailable | фиксированный reason unavailable, без входов |
+| ClockBridge | trusted adapter, привязанный к исходному owner Clock по object identity; native domain/epoch и проверенное отображение сроков |
 
-TextReady при защищённой/неподдерживаемой metadata не захватывает текст:
-current baseline отсутствует, authority отказывает unsupported. При usable
-metadata baseline обязателен и имеет прежний тип TextReading. Запрещены prefix,
-truncate и замена ошибки пустой строкой. Baseline/desired не выходят в MCP.
+AppReady.reading=None означает unsupported. Полное reading должно содержать
+точный выбранный asset; иной asset даёт target_changed. Любой instance!=None
+в final queue даёт target_changed, включая незавершённый или terminated instance:
+поздняя ready-ветка не превращается в already_running и не запускает копию.
+
+TextReady.info проверяется до capture. При защищённой/неподдерживаемой metadata
+reading отсутствует и authority отказывает unsupported. При usable metadata
+полное bounded reading обязательно; его info согласовано с отдельным info по
+точным значениям metadata и выбранной TextIdentity, а не по identity Python
+wrapper. Несогласованное evidence не допускает claim. Запрещены prefix, truncate
+и замена ошибки пустой строкой. Baseline/desired не выходят в MCP.
 
 Производитель grant/denial — authority. Kernel принимает только точный receipt,
 связанный с его ledger; worker не может назначить phase, approved или dispatch.
@@ -117,18 +128,34 @@ TextWriter.write(
 DispatchPermit.claim(ready: AppReady | TextReady)
     -> await DispatchGrant[S] | DispatchDenied[S]
 DispatchPermit.wait_stopped() -> await None
-DispatchPermit.stop_unclaimed(reason) -> StopReceipt
-DispatchPermit.native_status(grant: DispatchGrant[S]) -> NativeStatus
+DispatchPermit.stop_unclaimed(reason) -> StopReceipt | StopUnavailable
+DispatchPermit.native_status(grant: DispatchGrant[S])
+    -> NativeStatus | ReadStateUnavailable
 
 OwnerControl.revoke(lease: OwnerLease) -> None
-OwnerControl.stop(permit: DispatchPermit[S], reason) -> StopReceipt
+OwnerControl.stop(permit: DispatchPermit[S], reason) -> StopReceipt | StopUnavailable
+
+ClockBridge.translate_owner_deadlines(request_deadline, expiry)
+    -> NativeDeadlines | DomainUnavailable
+ClockBridge.native_now() -> NativeInstant | DomainUnavailable
 ```
 
 Source создаётся явно из уже привязанных Session ports. Mint выполняет только
 доверенный Session owner в существующей принятой prepare/apply/launch ветке;
 он повторно проверяет соответствие lease, subject и source. Worker не получает
 OwnerControl, source ports или mint методы. Deadline/expiry берутся из текущих
-private request/offer/plan, не из новых аргументов клиента.
+private request/offer/plan, не из новых аргументов клиента. Source привязан к
+одному owner loop и исходным конкретным объектам policy/approval/clock; mint
+не принимает замену source или этих references. ClockBridge связан с тем же
+объектом Clock, а не только с совпавшим численным показанием.
+
+StopSource создаётся при принятии запроса и принадлежит тому же owner loop.
+На нём owner регистрирует ожидание original Event и читает Event.is_set;
+завершённое ожидание необратимо фиксирует consumed-event latch. Принятая
+Task.cancel фиксирует отдельный latch. Event.clear не сбрасывает ни один latch.
+Pulse set→clear до регистрации/потребления ожидания не обещается обнаружить;
+уже потреблённая отмена теряться не может. Worker читает только thread-safe
+status permit; original Event и asyncio Task ему не передаются.
 
 Сигнатуры обязательны для обоих mutator ports и всех их fake adapters.
 Нет необязательного permit, legacy fallback, ContextVar, globals, singleton,
@@ -193,6 +220,9 @@ StopReceipt не разрешает действие; его узкая thread-s
 запретить будущий claim или сообщить, что claim уже состоялся. Native thread
 не получает право grant/mint/regrant/revoke чужих leases. Пока authoritative
 close/readstate не завершён, завершать запрос как not_sent запрещено.
+StopUnavailable/ReadStateUnavailable дают unknown/pending с прежним приоритетом
+cancel/timeout/mismatch; они не добавляют UNDECIDED в ledger и не разрешают
+повтор. Только authoritative STOPPED доказывает отсутствие claim.
 
 После claim worker не повторяет действие при исключении, EOF, позднем ACK или
 неопределённости. Historical terminal остаётся неизменным. Неизвестный эффект
@@ -260,19 +290,37 @@ permit сохраняет исходные request deadline и offer/plan expiry
 Owner claim проверяет now>=deadline и now>=expiry после очереди и fresh callbacks.
 Ожидания используют remaining time; queue/handoff не создают новый полный срок.
 
-Для native local timecheck требуется отдельный **NativeClockDomain** adapter:
-он явно связывает owner clock и concrete thread/helper clock с одинаковыми
-единицами и epoch, хранит исходные абсолютные сроки без продления и проверяет
-переполнение/конверсию. Произвольный Python float Clock нельзя сравнивать с
-helper monotonic ns, а remaining TTL нельзя пересоздавать от времени получения.
-Неизвестный/неподтверждённый native domain даёт unsupported до claim.
+Для native local timecheck нужен явный **ClockBridge**, принадлежащий trusted
+adapter. NativeInstant содержит непрозрачные exact domain/epoch tokens и exact
+int ticks 0…2**63-1. NativeDeadlines содержит два instant одного domain/epoch.
+NativeStatus/grant связывает эту пару с exact permit; foreign domain/epoch,
+неизвестный token, bool, отрицательные ticks и overflow отвергаются до claim.
+NaN/inf и неподдержанные owner сроки дают DomainUnavailable, без coercion.
 
-Pure loop-only fake ports продолжают работать с любым прежним generic Clock:
-его thread-safety и native epoch не становятся requires этих ядер. Actual-thread
-тесты используют отдельно внедрённую synchronized fake clock/domain. Настоящий
-macOS clock mapping входит в #49/#50 и здесь не объявляется проверенным.
-Owner-only cutoff можно проверить без native domain, но такой профиль **не**
-обещает remote deadline guard и не допускается как готовый native adapter.
+Bridge связан с исходным Clock по object identity. Его операция
+translate_owner_deadlines получает исходные абсолютные owner deadline/expiry,
+возвращает immutable NativeDeadlines либо DomainUnavailable. native_now читает
+только конкретные native часы и возвращает NativeInstant либо DomainUnavailable;
+generic Clock callback из thread не вызывается. Сравнение допускается только
+в одном domain/epoch; now>=request либо now>=expiry запрещает действие.
+
+Связь часов — обязанность проверенного trusted adapter, а не runtime-доказательство
+произвольной supplied converter function. Округление допускается только к более
+раннему сроку. Перенос не может продлить ни исходный request deadline, ни expiry.
+Получение grant/READY позже срока не создаёт новый remaining TTL/5s бюджет.
+Произвольный float Clock нельзя сравнивать с helper monotonic ns. Без проверенного
+bridge native profile отказывает unsupported до claim.
+
+В #53 отдельный deterministic TestClockBridge задаёт фиксированную integer tick
+связь с TestClock и exact domain/epoch tokens. Проверяются чужой Clock object,
+разные domain/epoch, неизвестные tokens, bool/NaN/inf/overflow и converter,
+продлевающий исходный срок: каждый случай закрывается до claim. Это тестовый
+adapter с известной связью, а не одобрение любого пользовательского converter.
+Настоящий concrete macOS factory/mapping входит в #49/#50 и здесь не объявляется
+проверенным. Pure loop-only fake ports продолжают работать с прежним generic
+Clock; его thread-safety и native epoch не становятся requires этих ядер.
+Owner-only cutoff без bridge не обещает remote deadline guard и не допускается
+как готовый native adapter.
 
 ## AC и детерминированные проверки
 
@@ -287,13 +335,13 @@ Owner-only cutoff можно проверить без native domain, но та�
 | AC-01: owner mint/exact subject | T01: чужой owner/subject/ticket/lease/grant, подмена baseline/desired, попытка approved/dispatch от клиента; OSattempts0 |
 | AC-02: authority live и revoke source | T02: generic callbacks исполняются на owner thread; реальные thread IDs проверены; late policy/approval false и explicit generation revoke отклоняют claim; true не оживляет старую lease |
 | AC-03: stop/claim linearization | T03: Event set→consumed→clear и task.cancel до claim; STOPPED vs CLAIMED race обе очередности; retiring busy; одна победа claim, duplicate не создаёт второй attempt |
-| AC-04: budget/TTL/domain | T04: actual-thread backlog и IPC READY gate пересекают deadline/expiry ровно на границе; admission/handoff charge входит в старый бюджет; несовместимые domains и overflow не проходят |
-| AC-05: App и Text evidence | T05: новый asset/candidate; text secure/readonly/unsupported metadata не читает baseline; foreign identity/current!=baseline даже при current==desired => no claim; после claim mismatch не становится not_sent |
-| AC-06: completions/proofs | T06: собственный/чужой DispatchDenied, True/False и 0/1, ACK без claim, claimed malformed response, потеря claim response и authoritative phase unknown; только closed unclaimed receipt даёт not_sent |
+| AC-04: budget/TTL/domain | T04: actual-thread backlog и IPC READY gate пересекают deadline/expiry ровно на границе; admission/handoff charge входит в старый бюджет; foreign Clock object, unknown/different domain/epoch, bool/NaN/inf/overflow и extending conversion не проходят; задержанный grant не обновляет срок |
+| AC-05: App и Text evidence | T05: AppReady None/иной asset/любой instance; TextReady usable требует согласованный полный reading без требования wrapper identity; secure/readonly/unsupported metadata не читает baseline; foreign identity/current!=baseline даже при current==desired => no claim; после claim mismatch не становится not_sent |
+| AC-06: completions/proofs | T06: собственный/чужой DispatchDenied, True/False и 0/1, ACK без claim, claimed malformed response, потеря claim response и StopUnavailable/ReadStateUnavailable без подмены ledger phase; только closed unclaimed receipt даёт not_sent |
 | AC-07: исходные инварианты | T07: прежние 14/15 outcomes, one-shot, independent proof, cancelled priority, content_changed прежде already_set, unknown/pending/read-only reconcile и новый явный запрос |
 | AC-08: abandon и lifecycle | T08: selection lock освобождена до handoff; legacy owner callback с той же lock не deadlock; close seal→async drain→release; owner claim callback задержан до worker timeout; atomic close выигрывает => late callback не grant; обратный порядок => unknown0/1; cancel/timeout late worker+drain не повторяет action и terminal |
-| AC-08: граница процесса и данных | T09: установленный пакет с python -I вне source tree, fake thread и fake helper, safe repr/errors без secret markers; queues/read buffers bounded, без GUI/native/model |
-| AC-09: приёмка | T10: make check, независимое ревью и quality exact HEAD; только после этого #49/#50 могут ссылаться на реализованный permit |
+| AC-09: граница процесса и данных | T09: установленный пакет с python -I вне source tree, fake thread и fake helper, safe repr/errors без secret markers; queues/read buffers bounded, без GUI/native/model |
+| AC-10: приёмка | T10: make check, независимое ревью и quality exact HEAD; только после этого #49/#50 могут ссылаться на реализованный permit |
 
 ## Приёмка проекта спецификации
 
