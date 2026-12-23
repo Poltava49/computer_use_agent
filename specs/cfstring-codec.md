@@ -1,7 +1,11 @@
 # Length-aware CFString codec — issue #54
 
-Статус: проект спецификации до реализации. База — main `b7d3f234`.
-Root и независимый reviewer должны принять документ до кода.
+Статус: спецификация принята root и независимыми reviewers **до реализации**
+в коммите `30f98de772669d7809480531476399465a55bf16`. База — main `b7d3f234`.
+Реализация разделена на `cfstring_units`, `cfstring_ffi`, `cfstring_refs`
+и `cfstring_codec`. Unit/fake, installed-package и own-memory/SDK проверки
+покрывают критерии ниже. Полный quality gate и ревью точного code HEAD
+остаются отдельным условием приёмки; targeted результаты не заменяют его.
 Источник требований — выделенный контракт #54; draft #50 даёт контекст,
 но его permit, AX, fixture и desktop phases не входят в этот этап.
 
@@ -21,7 +25,7 @@ clipboard и файловых инструментов. Публичные bool/
 
 ## Типизированный интерфейс
 
-Предлагаемые операции отдельного модуля:
+Операции отдельного модуля:
 
 ```text
 encode_desired_units(value: str) -> tuple[int, ...]
@@ -268,16 +272,17 @@ Real-CF subprocess на macOS также ограничен внешним watch
 | AC-13 | Реальная CF ABI | macOS own-memory create/copy/get/release; SDK layout probe; без AX/AppKit |
 | AC-14 | Качество | RED до кода, make check, независимое ревью и quality точного HEAD |
 
-## Решения для ревью до кода
+## Решения, принятые до кода
 
-- Подтвердить immutable Copy до length с честным исключением общего OS memory
+- Принят immutable Copy до length с честным исключением общего OS memory
   bound. Только buffer allocation bounded; исходный Copy может быть больше.
-- Подтвердить owner lease/thread confinement для borrowed, без raw pointer
+- Принят owner lease/thread confinement для borrowed, без raw pointer
   пользовательского ввода и без requires об отсутствии правок пользователя.
-- Подтвердить failed-close: одна release attempt, безопасная повторная ошибка,
+- Принят failed-close: одна release attempt, безопасная повторная ошибка,
   без автоматического retry после неизвестного результата.
-- Подтвердить CF-only SDK C probe как developer-проверку. Это не новый runtime
-  dependency и не запрос разрешения на GUI. В этом коммите он не запускается.
+- Принят CF-only SDK C probe как developer-проверку. Это не новый runtime
+  dependency и не запрос разрешения на GUI. Фактические результаты проверок
+  фиксируются отдельным validation receipt без текстов и native адресов.
 
 ## Первичные источники
 
