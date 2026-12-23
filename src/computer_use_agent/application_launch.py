@@ -316,20 +316,34 @@ class LaunchSession(_Private):
         return LaunchOffer(launch_id, 10000)
 
     def _guard(self, operation: _Operation) -> str | None:
+        local = self._local_guard(operation)
+        if local is not None:
+            return local
+        try:
+            source = self._source_guard(operation)
+        except Exception:  # noqa: BLE001
+            source = "mismatch" if operation.possible_dispatch else "unsupported"
+        # Foreign callbacks may re-enter owner controls or request task cancel.
+        # Nothing foreign runs after this authoritative owner-loop snapshot.
+        return self._local_guard(operation) or source
+
+    @staticmethod
+    def _local_guard(operation: _Operation) -> str | None:
         if (
             operation.cancelled.is_set()
             or operation.stop_reason == "cancelled"
             or (operation.stop is not None and operation.stop.cancelled())
         ):
             return "cancelled"
-        reason = operation.stop_reason or self._owner_guard(operation)
-        if reason is not None:
-            return reason
+        return operation.stop_reason or LaunchSession._owner_guard(operation)
+
+    def _source_guard(self, operation: _Operation) -> str | None:
         if not self._allowed():
             return "mismatch" if operation.possible_dispatch else "denied"
-        if self._clock() >= operation.deadline:
+        now = self._clock()
+        if now >= operation.deadline:
             return "timeout" if operation.possible_dispatch else "budget"
-        if not operation.possible_dispatch and self._clock() >= operation.expires:
+        if not operation.possible_dispatch and now >= operation.expires:
             return "stale"
         return None
 
@@ -582,10 +596,14 @@ class LaunchSession(_Private):
         worker.add_done_callback(self._worker_done)
         try:
             result = await self._wait(operation, worker)
-            # This synchronous commit is the terminal cancellation boundary.
-            if cancelled.is_set() or operation.stop_reason == "cancelled":
-                result = _result("cancelled", sent=operation.possible_dispatch)
+            # No source callbacks run between this owner snapshot and commit.
+            local = self._local_guard(operation)
+            if local is not None:
+                result = _result(local, sent=operation.possible_dispatch)
             self._seal(operation, result.reason)
+            local = self._local_guard(operation)
+            if local is not None:
+                result = _result(local, sent=operation.possible_dispatch)
             if operation.uncertain and result.effect == "not_sent":
                 result = _result(
                     "cancelled" if result.reason == "cancelled" else "mismatch",

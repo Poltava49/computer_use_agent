@@ -7,7 +7,7 @@ from __future__ import annotations
 import asyncio
 import math
 import threading
-from dataclasses import MISSING, dataclass, fields
+from dataclasses import MISSING, dataclass, field, fields
 from typing import TYPE_CHECKING, Protocol, cast
 
 if TYPE_CHECKING:
@@ -49,7 +49,7 @@ class _Contract(_Private):
     """Reject missing/extra arguments without echoing their names or values."""
 
     def __init__(self, *args: object, **kwargs: object) -> None:
-        shape = fields(self)  # type: ignore[arg-type]
+        shape = tuple(item for item in fields(self) if item.init)  # type: ignore[arg-type]
         if len(args) > len(shape):
             _invalid()
         values = dict(kwargs)
@@ -163,6 +163,8 @@ class StopSource(_Private):
             _invalid()
         self.loop = asyncio.get_running_loop()
         self._event = event
+        self._owner_task = asyncio.current_task()
+        self._cancel_count = self._owner_task.cancelling() if self._owner_task else 0
         self._stopped = asyncio.Event()
         self._listeners: list[Callable[[], None]] = []
         self._task = asyncio.create_task(self._watch()) if event is not None else None
@@ -176,7 +178,10 @@ class StopSource(_Private):
         """Read only on the owner loop; preserve already consumed pulses."""
         if asyncio.get_running_loop() is not self.loop:
             _invalid()
-        if self._event is not None and self._event.is_set():
+        if (self._event is not None and self._event.is_set()) or (
+            self._owner_task is not None
+            and self._owner_task.cancelling() > self._cancel_count
+        ):
             self.cancel()
         return self._stopped.is_set()
 
@@ -259,6 +264,16 @@ class ClockBridge(Protocol):
         """Return the exact original owner clock object."""
         ...
 
+    @property
+    def recognized_domain_token(self) -> object:
+        """Return the concrete adapter's recognized native domain token."""
+        ...
+
+    @property
+    def recognized_epoch_token(self) -> object:
+        """Return the concrete adapter's recognized native epoch token."""
+        ...
+
     def translate_owner_deadlines(
         self, deadline: float, expiry: float
     ) -> NativeDeadlines | DomainUnavailable:
@@ -280,6 +295,19 @@ class NativeProfile(_Contract):
     """Require an explicitly supplied trusted clock bridge."""
 
     bridge: ClockBridge
+    domain_token: object = field(init=False)
+    epoch_token: object = field(init=False)
+
+    def _validate(self) -> None:
+        try:
+            domain = self.bridge.recognized_domain_token
+            epoch = self.bridge.recognized_epoch_token
+        except Exception:  # noqa: BLE001
+            _invalid()
+        if not _token(domain) or not _token(epoch):
+            _invalid()
+        object.__setattr__(self, "domain_token", domain)
+        object.__setattr__(self, "epoch_token", epoch)
 
 
 @dataclass(frozen=True, repr=False, init=False)
@@ -634,7 +662,10 @@ class DispatchPermit(_Private):
         if bridge.bound_owner_clock is not self._authority.source.clock:
             return DomainUnavailable()
         deadlines = bridge.translate_owner_deadlines(self._deadline, self._expiry)
-        if type(deadlines) is not NativeDeadlines:
+        if type(deadlines) is not NativeDeadlines or (
+            deadlines.request.domain_token is not profile.domain_token
+            or deadlines.request.epoch_token is not profile.epoch_token
+        ):
             return DomainUnavailable()
         now = bridge.native_now()
         if type(now) is not NativeInstant or (
@@ -783,6 +814,9 @@ class OwnerControl(_Private):
     def stop(self, permit: DispatchPermit, reason: str) -> StopReceipt:
         """Seal an exact owned request without claiming or retrying."""
         self._authority._on_loop()  # noqa: SLF001
+        if type(permit) is not DispatchPermit:
+            _invalid()
+        permit._check_reason(reason)  # noqa: SLF001
         if permit._authority is not self._authority:  # noqa: SLF001
             _invalid()
         if reason == "cancelled":

@@ -64,6 +64,16 @@ class FixtureClockBridge:
         self.bound_owner_clock = clock
         self.domain, self.epoch = object(), object()
 
+    @property
+    def recognized_domain_token(self) -> object:
+        """Expose the fixture's fixed recognized domain."""
+        return self.domain
+
+    @property
+    def recognized_epoch_token(self) -> object:
+        """Expose the fixture's fixed recognized epoch."""
+        return self.epoch
+
     def translate_owner_deadlines(
         self, deadline: float, expiry: float
     ) -> NativeDeadlines:

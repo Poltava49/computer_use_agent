@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import traceback
+from contextlib import suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
 from uuid import uuid4
@@ -43,6 +44,7 @@ BASELINE_LIMIT = 65536
 MACHINE_END = 11
 HUMAN_LIMIT = 300
 PLAN_TTL_MS = 10000
+POSTVERIFY_GUARDS = 2
 
 
 def run(coroutine: Coroutine[object, object, None]) -> None:
@@ -1127,5 +1129,105 @@ def test_explicit_owner_stop_after_claim_prevents_text_success(
             False,
         )
         await stand.session.drain()
+
+    run(case())
+
+
+def _withdraw_text_owner(stand: Stand, action: str) -> None:
+    handle = stand.session.owner_control.current_request()
+    assert handle is not None
+    if action == "revoke":
+        handle.revoke()
+    else:
+        handle.stop("cancelled" if action == "cancel" else "denied")
+
+
+@pytest.mark.parametrize("source", ["policy", "approval", "clock"])
+@pytest.mark.parametrize("action", ["stop", "revoke", "cancel"])
+def test_reentrant_text_source_callback_cannot_outlive_terminal_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    action: str,
+) -> None:
+    async def case() -> None:
+        stand = Stand()
+        plan = await stand.plan()
+        ready, checks = False, 0
+
+        async def verified() -> None:
+            nonlocal ready
+            ready = True
+
+        def withdraw() -> None:
+            nonlocal checks
+            if ready:
+                checks += 1
+                if checks == POSTVERIFY_GUARDS:
+                    _withdraw_text_owner(stand, action)
+
+        def policy() -> bool:
+            withdraw()
+            return True
+
+        def approval(_grant: TextGrant) -> bool:
+            withdraw()
+            return True
+
+        def clock(_clock: Clock) -> float:
+            withdraw()
+            return stand.clock.now
+
+        stand.verify_hook = verified
+        hooks: dict[str, tuple[object, str, object]] = {
+            "policy": (stand, "allowed", policy),
+            "approval": (stand, "valid", approval),
+            "clock": (Clock, "__call__", clock),
+        }
+        target, name, callback = hooks[source]
+        monkeypatch.setattr(target, name, callback)
+        result = await stand.session.apply(plan, asyncio.Event())
+        await stand.session.drain()
+        assert checks == POSTVERIFY_GUARDS
+        assert result.reason == ("cancelled" if action == "cancel" else "mismatch")
+        assert result.effect == "unknown"
+        assert not result.verified
+
+    run(case())
+
+
+def test_text_task_cancel_in_final_callback_is_latched_before_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        stand = Stand()
+        plan = await stand.plan()
+        ready, checks = False, 0
+        results: list[TextActionResult] = []
+
+        async def verified() -> None:
+            nonlocal ready
+            ready = True
+
+        def approval(_grant: TextGrant) -> bool:
+            nonlocal checks
+            if ready:
+                checks += 1
+                if checks == POSTVERIFY_GUARDS:
+                    task = asyncio.current_task()
+                    assert task is not None
+                    task.cancel()
+            return True
+
+        async def invoke() -> None:
+            results.append(await stand.session.apply(plan, asyncio.Event()))
+
+        monkeypatch.setattr(stand, "valid", approval)
+        stand.verify_hook = verified
+        task = asyncio.create_task(invoke())
+        with suppress(asyncio.CancelledError):
+            await task
+        await stand.session.drain()
+        assert len(results) == 1
+        assert (results[0].reason, results[0].effect) == ("cancelled", "unknown")
 
     run(case())

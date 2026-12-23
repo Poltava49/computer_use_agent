@@ -514,15 +514,27 @@ class TextSession:
             self._busy = False
 
     def _attempt_guard(self, attempt: _Attempt) -> None:
+        self._attempt_local_guard(attempt)
+        try:
+            self._guard(attempt.budget, attempt.cancelled, attempt.plan)
+        finally:
+            # Preserve accepted stop/cancel even when a foreign callback returns
+            # False or raises after re-entering the owner control.
+            self._attempt_local_guard(attempt)
+
+    @staticmethod
+    def _attempt_local_guard(attempt: _Attempt) -> None:
         if attempt.stop_source is not None and attempt.stop_source.cancelled():
             attempt.stopped = "cancelled"
         if attempt.signal is not None and _consumed(attempt.signal):
             attempt.stopped = "cancelled"
         if attempt.stopped is not None:
             _stop(attempt.stopped)
-        if attempt.permit is not None and attempt.permit.owner_stop_reason is not None:
-            _stop(attempt.permit.owner_stop_reason)
-        self._guard(attempt.budget, attempt.cancelled, attempt.plan)
+        reason = (
+            attempt.permit.owner_stop_reason if attempt.permit is not None else None
+        )
+        if reason is not None:
+            _stop(reason)
 
     async def _execute(self, attempt: _Attempt) -> TextActionResult:
         try:

@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -955,5 +956,93 @@ def test_old_owner_handle_cannot_stop_new_request_or_rewrite_history() -> None:
         assert second.verified
         assert first.reason == second.reason == "launch_confirmed"
         assert r.launcher.calls == FINAL_READ
+
+    run_case(case())
+
+
+@pytest.mark.parametrize("source", ["policy", "clock"])
+@pytest.mark.parametrize("action", ["stop", "revoke", "cancel"])
+def test_reentrant_source_callback_cannot_outlive_final_owner_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    action: str,
+) -> None:
+    async def case() -> None:
+        r = rig()
+        ready, checks = False, 0
+
+        async def verified() -> None:
+            nonlocal ready
+            ready = True
+
+        def withdraw() -> None:
+            nonlocal checks
+            if ready:
+                checks += 1
+                if checks == FINAL_READ:
+                    handle = r.session.owner_control.current_request()
+                    assert handle is not None
+                    if action == "revoke":
+                        handle.revoke()
+                    else:
+                        handle.stop("cancelled" if action == "cancel" else "denied")
+
+        def policy() -> bool:
+            withdraw()
+            return True
+
+        def clock(_control: Control) -> float:
+            withdraw()
+            return r.control.now
+
+        r.verifier.hook = verified
+        if source == "policy":
+            monkeypatch.setattr(r.control, "allowed", policy)
+        else:
+            monkeypatch.setattr(Control, "__call__", clock)
+        result = await r.session.launch(request(r.session), asyncio.Event())
+        await r.session.drain()
+        assert checks == FINAL_READ
+        assert result.reason == ("cancelled" if action == "cancel" else "mismatch")
+        assert result.effect == "unknown"
+        assert not result.verified
+
+    run_case(case())
+
+
+def test_task_cancel_in_final_callback_is_latched_before_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        r = rig()
+        ready, checks = False, 0
+        results: list[LaunchResult] = []
+
+        async def verified() -> None:
+            nonlocal ready
+            ready = True
+
+        def policy() -> bool:
+            nonlocal checks
+            if ready:
+                checks += 1
+                if checks == FINAL_READ:
+                    task = asyncio.current_task()
+                    assert task is not None
+                    task.cancel()
+            return True
+
+        async def invoke() -> None:
+            results.append(await r.session.launch(request(r.session), asyncio.Event()))
+
+        monkeypatch.setattr(r.control, "allowed", policy)
+        r.verifier.hook = verified
+        task = asyncio.create_task(invoke())
+        with suppress(asyncio.CancelledError):
+            await task
+        await r.session.drain()
+        assert len(results) == 1
+        assert (results[0].reason, results[0].effect) == ("cancelled", "unknown")
+        assert failure(r.session.prepare()).reason == "pending_review"
 
     run_case(case())

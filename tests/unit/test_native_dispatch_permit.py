@@ -49,6 +49,8 @@ from computer_use_agent.text_ports import (
 if TYPE_CHECKING:
     from collections.abc import Coroutine
 
+    from computer_use_agent.native_dispatch import DispatchPermit
+
 
 REQUEST_TICKS = 5000
 EXPIRY_TICKS = 10000
@@ -263,6 +265,16 @@ class TestClockBridge:
         self.extension = 0
         self.foreign_epoch = False
         self.foreign_domain = False
+
+    @property
+    def recognized_domain_token(self) -> object:
+        """Expose the fixture's fixed recognized domain."""
+        return self.domain
+
+    @property
+    def recognized_epoch_token(self) -> object:
+        """Expose the fixture's fixed recognized epoch."""
+        return self.epoch
 
     def translate_owner_deadlines(
         self, deadline: float, expiry: float
@@ -608,6 +620,50 @@ def test_stop_receipt_requires_exact_ledger_mint_and_same_permit() -> None:
         receipt = permit.stop_unclaimed("denied")
         assert permit.authenticates_stop(receipt)
         assert not permit.authenticates_stop(StopReceipt(permit, "STOPPED"))
+        await stop.close()
+
+    run(case())
+
+
+def test_owner_stop_rejects_hostile_reason_and_permit_before_effects() -> None:
+    async def case() -> None:
+        _, authority, subject, stop = setup()
+        permit = authority.owner.mint_permit(
+            subject, authority.owner.mint_app_lease(subject), 5.0, 10.0, stop
+        )
+        with pytest.raises(ValueError, match=r"^Invalid dispatch contract$"):
+            authority.owner.stop(permit, cast("str", HostileEquality()))
+        with pytest.raises(ValueError, match=r"^Invalid dispatch contract$"):
+            authority.owner.stop(cast("DispatchPermit", HostileEquality()), "cancelled")
+        assert not stop.cancelled()
+        assert permit.owner_stop_reason is None
+        await stop.close()
+
+    run(case())
+
+
+def test_consistent_but_unrecognized_native_pair_does_not_authorize_claim() -> None:
+    async def case() -> None:
+        control = Control()
+        bridge = TestClockBridge(control)
+        profile = NativeProfile(bridge)
+        authority = LoopOwnedAuthority(
+            AppAuthoritySource(asyncio.get_running_loop(), control, control),
+            profile,
+        )
+        subject, stop = AppSubject(AssetIdentity(), object()), StopSource(None)
+        permit = authority.owner.mint_permit(
+            subject, authority.owner.mint_app_lease(subject), 5.0, 10.0, stop
+        )
+        # Both deadlines and now agree with each other, but not with the pair
+        # recognized when the frozen profile was bound.
+        bridge.domain, bridge.epoch = object(), object()
+        result = await permit.claim(
+            AppReady(permit.ticket, ApplicationReading(subject.asset, None))
+        )
+        assert type(result) is DispatchDenied
+        assert result.reason == "unsupported"
+        assert not permit.claimed
         await stop.close()
 
     run(case())
