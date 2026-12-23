@@ -356,6 +356,24 @@ Clock; его thread-safety и native epoch не становятся requires �
 Owner-only cutoff без bridge не обещает remote deadline guard и не допускается
 как готовый native adapter.
 
+## Уточнение распознанного clock domain
+
+ClockBridge явно предоставляет recognized_domain_token и recognized_epoch_token
+проверенного trusted adapter. При создании NativeProfile эти exact object
+references один раз захватываются в frozen profile; caller не может заменить
+их отдельными аргументами или обновить после bind. Нет глобального реестра.
+При claim оба NativeDeadlines instant и native_now должны принадлежать этому
+захваченному domain/epoch. Взаимного совпадения трёх новых неизвестных tokens
+недостаточно: согласованная foreign pair тоже даёт unsupported до claim.
+Смена epoch требует нового явного profile bind проверенного adapter.
+
+Это runtime-проверка recognition и устойчивой привязки, не доказательство
+корректности tick conversion. Связь сроков по-прежнему обязанность проверенного
+trusted adapter/TestClockBridge; real native factory остаётся вне #53.
+Прежние требования generic Clock/Policy/Approval не усиливаются. AC-04 дополнен
+тестами согласованной foreign pair для now и обоих deadlines, mutable bridge
+pair после profile bind и запретом передать captured tokens через constructor.
+
 ## AC и детерминированные проверки
 
 Каждый gate проверяет ledger, точный public result, attempts и retiring/pending.
