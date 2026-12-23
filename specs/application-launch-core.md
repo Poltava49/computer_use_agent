@@ -127,13 +127,17 @@ Policy проверяется и при подготовке, и при испо
 1. Проверить отмену, policy, budget и TTL. Прочитать выбранный asset reader-ом.
 2. После `await` повторить отмену, policy, budget и TTL, проверить свежую asset
    identity и корректность ответа. Потеря asset даёт `target_changed`.
-3. При текущем готовом instance сохранить его точную ссылку и вызвать отдельный
-   verifier. После `await` повторить все проверки до отправки, включая TTL.
+3. Если reader обнаружил instance, но он не finished, уже terminated,
+   неоднозначен либо его состояние недоступно, вернуть `unsupported` с `N=0`.
+   Launcher не вызывается; fallback запрещён. Только при одном готовом instance
+   сохранить его точную ссылку и вызвать отдельный verifier. После `await`
+   повторить все проверки до отправки, включая TTL.
    Совпавший asset/instance, finished и not terminated дают `already_running`
    без launcher. Замена instance — `target_changed`, недоступное или неготовое
    состояние — `unsupported`. Ядро не запускает второй экземпляр как fallback.
-4. Если reader не наблюдает текущего instance, создать retained worker и запись
-   reservation со значением `possible_dispatch=false`. Само создание task
+4. Только если reader достоверно вернул отсутствие наблюдаемого instance,
+   создать retained worker и запись reservation со значением
+   `possible_dispatch=false`. Само создание task
    не является отправкой. Worker не отменяется вместе с запросом. Он заново
    вызывает `reader.inspect(asset)` после получения времени исполнения.
 5. После этого `await` worker заново проверяет shared stop-latch, Event, policy,
@@ -244,7 +248,7 @@ reservation недостаточно для unknown. В любом случае 
 | AC-01: одна доверенная цель и opaque offer | T01: prepare выдаёт закрытый LaunchOffer; смена prepare гасит старую offer; Request не принимает path, имя, PID, args, approved или verified |
 | AC-02: время и повторные проверки | T02: бюджет/TTL строго до, ровно на и после границы; T03: reader/verifier gate пересекает TTL и budget, launcher не вызван; T04: отзыв policy/смена asset в последнем worker-read и guard прямо перед entry launcher; очередь worker пересекает TTL/budget или принимает отмену — launcher не вызван |
 | AC-03: одна попытка и атомарное погашение | T05: чужой ID не гасит свой; повтор/expired дают stale; T06: конкурентный запрос busy без чтения и отправки; T07: один callback и ошибочный ответ не вызывают повтор |
-| AC-04: независимое подтверждение | T08: все 14 строк таблицы; T09: false ACK, чужой asset/instance, not finished/terminated не дают успех; T10: already_running требует reader и отдельный verifier того же candidate, N=0; T11: неоднозначный/неподдерживаемый candidate не вызывает fallback |
+| AC-04: независимое подтверждение | T08: все 14 строк таблицы; T09: false ACK, чужой asset/instance, not finished/terminated не дают успех; T10: already_running требует reader и отдельный verifier того же candidate, N=0; T11: reader вернул unfinished, terminated, неоднозначный или недоступный candidate — unsupported/N0, без fallback |
 | AC-05: отмена и поздний worker | T12: Event и task.cancel до/после отправки, включая очередь до первого исполнения worker; stop-latch предотвращает поздний entry launcher; T13: отмена совпадает с success, timeout, исключением reader/verifier, denial или rejection; принятая отмена выигрывает; T14: late worker завершён/ошибочен, terminal неизменен, исключение извлечено |
 | AC-06: неизвестный эффект и сверка | T15: pending блокирует prepare/launch; T16: worker не завершён, hint отсутствует или чужая identity — false/pending; T17: поздний hint и свежий exact ready/terminated снимают gate; T18: поздний rejected без hint не снимает gate и не меняет unknown; новый запуск требует новой offer и запроса |
 | AC-07: границы установленного пакета | T19: subprocess с `python -I` вне дерева импортирует установленный пакет; fake-порты проверяют confirmed, already_running, false ACK, pending, read-only reconcile и отсутствие повтора |
