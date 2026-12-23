@@ -110,6 +110,38 @@ wrapper. Несогласованное evidence не допускает claim. 
 объекты — граница trusted code, а не защита от произвольного вредоносного кода
 внутри того же процесса; MCP не получает доступ к этим объектам.
 
+## Уточнение trusted owner control и доказательства закрытия
+
+Session.owner_control возвращает owner-only OwnerControl текущего принятого
+запроса. OwnerControl.current_request() возвращает bound RequestControl либо None,
+если permit ещё не создан. RequestControl.revoke() и RequestControl.stop(reason)
+используют сохранённые exact lease/permit; UI не читает private Session fields
+и не передаёт client ID. Handle старого запроса действует только на старый запрос,
+включая его retiring worker; новый запрос не подменяет его bound references.
+Новый accepted request получает отдельный control handle. MCP этих handles не видит.
+
+StopReceipt принимается как not_sent proof только после проверки exact объекта,
+созданного ledger этого permit, owner/generation binding и authoritative phase
+STOPPED. Совпадения типа или полей недостаточно. Foreign или сконструированный
+receipt без actual seal не доказывает отсутствие claim: unknown/pending,
+без retry. То же правило действует для receipt, возвращённого control seam.
+DispatchDenied отдельно требует собственного ledger receipt закрытого unclaimed
+permit. Очередной claim после ложного receipt не превращает terminal в not_sent.
+
+Явные owner stop/revoke являются живым источником разрешения. Финальные guards
+обоих ядер читают их latched state/generation до terminal commit, даже если generic
+policy/approval всё ещё true. До claim это прежний closed not_sent reason;
+после claim cancelled даёт cancelled/unknown, остальные принятые owner stops —
+mismatch/unknown либо timeout/unknown по прежним приоритетам и таблицам DTO.
+Независимый verifier не отменяет принятый stop. После terminal commit его
+исторический результат не переписывается. Технический seal завершённого permit
+для запрета late claim не является новым owner revoke готового результата.
+
+Дополнительные regressions AC-02/06/08: UI получает current RequestControl без
+private reads; stale handle не отзывает следующий запрос; owner stop/revoke после
+claim перед ACK/verification не даёт verified success; forged/foreign StopReceipt
+без actual seal плюс queued late claim никогда не даёт not_sent proof.
+
 ## Сигнатуры и completion
 
 ```text
