@@ -80,6 +80,9 @@ requires. До реализации иной семантики нужен от�
 - [Production process](../tests/integration/test_production_shutdown.py).
 - [Picker process](../tests/integration/test_window_picker_stdio.py).
 - [Catalog unit](../tests/unit/test_window_catalog.py).
+- [Новые Session scenarios](../tests/integration/test_dynamic_session.py).
+- [Active generation](../tests/unit/test_window_generation.py).
+- [Readonly shutdown](../tests/integration/test_window_picker_read_shutdown.py).
 - [Нативная приёмка](native-window-picker-smoke.md).
 - [Fix #37](https://github.com/Poltava49/computer_use_agent/issues/37).
 

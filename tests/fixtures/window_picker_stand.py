@@ -5,6 +5,7 @@ import errno
 import json
 import os
 import sys
+import time
 from contextlib import ExitStack
 from pathlib import Path
 from typing import Protocol, TypeVar
@@ -13,7 +14,9 @@ from unittest.mock import patch
 from window_picker_ffi import FakeAPI
 
 import computer_use_agent.window_picker_cli as cli
+from computer_use_agent.lifecycle import stop_event
 from computer_use_agent.window_catalog_native import LocalWindowCatalog
+from computer_use_agent.window_contracts import NativeTree
 from computer_use_agent.window_native import NativeWindowReader
 from computer_use_agent.window_picker_contracts import Application, PickerEntry
 
@@ -88,6 +91,28 @@ class Harness:
         self.descriptors.append(fd)
         return Terminal(fd)
 
+    def gate_reader(self, reader: NativeWindowReader) -> None:
+        event = stop_event()
+        assert event is not None
+        original = reader.read
+
+        def read() -> NativeTree:
+            self.root.with_suffix(".reading").touch()
+            if not event.wait(5):
+                raise TimeoutError
+            self.root.with_suffix(".stopping").touch()
+            deadline = time.monotonic() + 5
+            while not self.root.with_suffix(".release").exists():
+                if time.monotonic() >= deadline:
+                    raise TimeoutError
+                time.sleep(0.01)
+            if self.mode == "readonly_read_gate_error":
+                message = "SECRET late native failure"
+                raise RuntimeError(message)
+            return original()
+
+        self.stack.enter_context(patch.object(reader, "read", read))
+
     def catalog(self) -> LocalWindowCatalog:
         owner = self
 
@@ -103,7 +128,13 @@ class Harness:
                 return entries
 
             def take(self, index: int) -> NativeWindowReader:
-                return owner.track(super().take(index))
+                reader = super().take(index)
+                if owner.mode in {
+                    "readonly_read_gate_success",
+                    "readonly_read_gate_error",
+                }:
+                    owner.gate_reader(reader)
+                return owner.track(reader)
 
         return self.track(Catalog(consent=True, api=self.api))
 
