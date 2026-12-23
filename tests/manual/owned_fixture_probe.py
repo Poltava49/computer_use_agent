@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Never, Protocol, cast
 
 if TYPE_CHECKING:
-    import subprocess  # nosec B404 -- annotation only; no import at runtime.
+    # Annotation only; no runtime subprocess import here.
+    import subprocess  # nosec B404
 
 _ERROR = "Invalid probe evidence"
 _LIMIT = 1024
@@ -514,7 +515,8 @@ class _SystemRunner:
         self._reaped = False
 
     def start(self) -> None:
-        import subprocess  # noqa: PLC0415 # nosec B404 -- owned fixed runner only.
+        # Only the owned fixed runner can be started by this adapter.
+        import subprocess  # noqa: PLC0415 # nosec B404
 
         # Only the fixed artifact name in the validated owned root; no shell.
         self._process = subprocess.Popen(  # noqa: S603 # nosec B603
@@ -672,14 +674,13 @@ class _SystemRuntime:
 
 def main() -> None:
     result = _result("failed", "input")
-    if (
-        len(sys.argv) == _ARGC
-        and sys.argv[1] == "runtime_observations"
-        and _admitted_main()
-    ):
-        root = _artifact_root(sys.argv[2])
-        if root is not None:
-            result = supervise(_SystemRuntime(root))
+    if len(sys.argv) == _ARGC and sys.argv[1] == "runtime_observations":
+        if not _admitted_main():
+            result = _result("unavailable", "ownership")
+        else:
+            root = _artifact_root(sys.argv[2])
+            if root is not None:
+                result = supervise(_SystemRuntime(root))
     sys.stdout.write(json.dumps(result.to_dict(), separators=(",", ":")) + "\n")
     raise SystemExit(
         0 if result.status == "passed" else 1 if result.status == "failed" else 2

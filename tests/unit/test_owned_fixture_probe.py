@@ -16,6 +16,7 @@ if TYPE_CHECKING:
 import pytest
 
 _SCRIPT = Path(__file__).parents[1] / "manual" / "owned_fixture_probe.py"
+_UNAVAILABLE_EXIT = 2
 
 
 def api() -> dict[str, Any]:
@@ -582,3 +583,21 @@ def test_owned_child_records_follow_sequential_case_prefix(
     }
     with pytest.raises(ValueError, match=r"^Invalid probe evidence$"):
         api()["ProbeReceipt"].from_dict(value)
+
+
+def test_runtime_main_refuses_non_dedicated_entry_before_root_or_loader(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    module = api()
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [str(_SCRIPT), "runtime_observations", "/private/not-an-artifact-root"],
+    )
+    with pytest.raises(SystemExit) as stopped:
+        module["main"]()
+    assert stopped.value.code == _UNAVAILABLE_EXIT
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "unavailable"
+    assert result["reason"] == "ownership"
+    assert result["cleanup_unknown"] is False
