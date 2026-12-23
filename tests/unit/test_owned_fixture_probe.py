@@ -453,6 +453,7 @@ def test_artifact_root_fixed_files_symlink_and_permissions(tmp_path: Path) -> No
 def test_system_ports_preserve_initial_exit_notification_and_bound_pipe_reads(  # noqa: C901
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    monkeypatch.setattr(sys, "platform", "darwin")
     module = api()
     log: list[object] = []
     out_fd, err_fd, pid = 101, 102, 90001
@@ -601,3 +602,79 @@ def test_runtime_main_refuses_non_dedicated_entry_before_root_or_loader(
     assert result["status"] == "unavailable"
     assert result["reason"] == "ownership"
     assert result["cleanup_unknown"] is False
+
+
+def test_linux_pure_import_never_imports_native_adapters(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(sys, "platform", "linux")
+    for name in ("select", "ctypes", "subprocess"):
+        monkeypatch.setitem(sys.modules, name, None)
+    api()
+
+
+@pytest.mark.parametrize("operation", ["start", "observe", "_arm"])
+def test_linux_concrete_runner_refuses_before_native_import_or_ports(
+    monkeypatch: pytest.MonkeyPatch, operation: str
+) -> None:
+    module = api()
+    monkeypatch.setattr(sys, "platform", "linux")
+    for name in ("select", "ctypes", "subprocess"):
+        monkeypatch.setitem(sys.modules, name, None)
+    runner = module["_SystemRunner"](Path("/private/own"))
+    action = getattr(runner, operation)
+    arguments = (1.0,) if operation == "observe" else ()
+    with pytest.raises(ValueError, match=r"^Invalid probe evidence$"):
+        action(*arguments)
+    assert vars(runner)["_process"] is None
+    assert vars(runner)["_queue"] is None
+
+
+def test_linux_runtime_refuses_even_dedicated_entry_before_shim(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = api()
+    runtime_type = module["_SystemRuntime"]
+    monkeypatch.setitem(runtime_type.admit.__globals__, "_admitted_main", lambda: True)
+    monkeypatch.setattr(sys, "platform", "linux")
+    monkeypatch.setitem(sys.modules, "ctypes", None)
+    assert runtime_type(Path("/private/own")).admit() is False
+
+
+def test_darwin_observe_rejects_error_event_before_payload_without_native_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = api()
+    calls: list[str] = []
+
+    class ErrorEvent:
+        flags = 1
+
+        @property
+        def filter(self) -> int:
+            pytest.fail("error event payload must not be read")
+
+    class Queue:
+        def control(
+            self, changes: object, max_events: int, timeout: float
+        ) -> list[ErrorEvent]:
+            expected_events = 3
+            assert changes is None
+            assert max_events == expected_events
+            assert timeout == 1.0
+            calls.append("control")
+            return [ErrorEvent()]
+
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setitem(
+        sys.modules, "select", SimpleNamespace(kqueue=Queue, KQ_EV_ERROR=1)
+    )
+    runner = module["_SystemRunner"](Path("/private/own"))
+    vars(runner).update(
+        _process=SimpleNamespace(pid=99, stdout=object(), stderr=object()),
+        _queue=Queue(),
+        _registered=True,
+    )
+    with pytest.raises(ValueError, match=r"^Invalid probe evidence$"):
+        runner.observe(1.0)
+    assert calls == ["control"]

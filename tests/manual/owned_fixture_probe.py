@@ -505,6 +505,11 @@ def _artifact_root(value: object) -> Path | None:
     return root
 
 
+def _reject_event_error(flags: int, error_flag: int) -> None:
+    if flags & error_flag:
+        _invalid()
+
+
 class _SystemRunner:
     def __init__(self, root: Path) -> None:
         self._root = root
@@ -515,6 +520,8 @@ class _SystemRunner:
         self._reaped = False
 
     def start(self) -> None:
+        if sys.platform != "darwin":
+            _invalid()
         # Only the owned fixed runner can be started by this adapter.
         import subprocess  # noqa: PLC0415 # nosec B404
 
@@ -530,48 +537,54 @@ class _SystemRunner:
         )
 
     def observe(self, remaining: float) -> Observation:
-        import select  # noqa: PLC0415
+        if sys.platform == "darwin":
+            import select  # noqa: PLC0415
 
-        process = self._process
-        if process is None or process.stdout is None or process.stderr is None:
-            _invalid()
-        self._arm()
-        queue = cast("select.kqueue", self._queue)
-        stdout, stderr = b"", b""
-        out_eof = err_eof = exited = False
-        for event in queue.control(None, 3, remaining):
-            if event.flags & select.KQ_EV_ERROR:
+            process = self._process
+            if process is None or process.stdout is None or process.stderr is None:
                 _invalid()
-            if event.filter == select.KQ_FILTER_PROC:
-                if event.ident != process.pid or not event.fflags & select.KQ_NOTE_EXIT:
-                    _invalid()
-                exited = True
-            elif event.filter == select.KQ_FILTER_READ:
-                if event.ident == process.stdout.fileno():
-                    stdout = os.read(event.ident, _LIMIT + 1)
-                    out_eof = not stdout
-                    eof = out_eof
-                elif event.ident == process.stderr.fileno():
-                    stderr = os.read(event.ident, 1)
-                    err_eof = not stderr
-                    eof = err_eof
-                else:
-                    _invalid()
-                if eof:
-                    queue.control(
-                        [
-                            select.kevent(
-                                event.ident,
-                                filter=select.KQ_FILTER_READ,
-                                flags=select.KQ_EV_DELETE,
-                            )
-                        ],
-                        0,
-                        0,
-                    )
-        return Observation(stdout, stderr, out_eof, err_eof, exited)
+            self._arm()
+            queue = cast("select.kqueue", self._queue)
+            stdout, stderr = b"", b""
+            out_eof = err_eof = exited = False
+            for event in queue.control(None, 3, remaining):
+                _reject_event_error(event.flags, select.KQ_EV_ERROR)
+                if event.filter == select.KQ_FILTER_PROC:
+                    if (
+                        event.ident != process.pid
+                        or not event.fflags & select.KQ_NOTE_EXIT
+                    ):
+                        _invalid()
+                    exited = True
+                elif event.filter == select.KQ_FILTER_READ:
+                    if event.ident == process.stdout.fileno():
+                        stdout = os.read(event.ident, _LIMIT + 1)
+                        out_eof = not stdout
+                        eof = out_eof
+                    elif event.ident == process.stderr.fileno():
+                        stderr = os.read(event.ident, 1)
+                        err_eof = not stderr
+                        eof = err_eof
+                    else:
+                        _invalid()
+                    if eof:
+                        queue.control(
+                            [
+                                select.kevent(
+                                    event.ident,
+                                    filter=select.KQ_FILTER_READ,
+                                    flags=select.KQ_EV_DELETE,
+                                )
+                            ],
+                            0,
+                            0,
+                        )
+            return Observation(stdout, stderr, out_eof, err_eof, exited)
+        _invalid()
 
     def _arm(self) -> None:
+        if sys.platform != "darwin":
+            _invalid()
         import select  # noqa: PLC0415
 
         process = self._process
