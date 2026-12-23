@@ -2,7 +2,8 @@
 
 Проект для [issue #58](https://github.com/Poltava49/computer_use_agent/issues/58).
 База: main `e48d83f137a366903b37892561db1b5d303d78dc`.
-Статус: **проект, код только после root и независимого ревью**.
+Статус: **принято root и независимым reviewer до реализации**.
+Принятый spec HEAD: `b6a7f546dd75fbe6fac0947a444ac654167f9b94`.
 Сохраняются [permit #53](native-dispatch-permit.md), generic Clock/Policy/Approval,
 публичные DTO, 14/15 исходов и все прежние assertions.
 
