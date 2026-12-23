@@ -340,3 +340,34 @@ MCP-клиент получает прежний `observe_window` с ролям�
 подписи имеют локальное имя-заглушку. Системные разрешения автоматически
 не запрашиваются. Проверки CI используют fake FFI; настоящий CG/AX запуск
 нового picker требует отдельной проверки и не подтверждается этим CI.
+
+## Нативная приёмка локального window picker
+
+[Сценарий приёмки](specs/native-window-picker-smoke.md) использует собственный
+WindowTreeApp, настоящие CG/AX, production CLI и MCP SDK. Нужны существующее
+разрешение Accessibility и отдельное согласие на чтение локальных названий
+приложений и заголовков окон выбранного стенда. Системный запрос разрешений
+не вызывается. Модели и запись в интерфейс не используются.
+
+После согласия соберите собственный стенд и запустите проверку:
+
+```sh
+swiftc tests/fixtures/WindowTreeApp.swift -o /private/tmp/cua-window-tree-app
+uv run --locked python tests/manual/window_picker_smoke.py \
+  --test-app /private/tmp/cua-window-tree-app \
+  --report /private/tmp/cua-native-picker-result.json \
+  --allow-local-window-picker
+```
+
+Путь report должен быть новым. Отчёт содержит только status, stage
+и completed_cases; названия и сырые события не сохраняются.
+Ожидается native_picker_passed и completed_cases=3: EOF, SIGTERM после
+двух чтений и SIGTERM на APP без MCP. Первый отказ останавливает сценарий.
+Bootstrap проверяет собственный PID и наблюдает cleanup; после возврата main
+он ждёт проверки termios родителем до выхода session leader. Поэтому
+эта проверка не измеряет время выхода неинструментированного CLI.
+Возврат close и закрытые ownedfd не доказывают отсутствие всех утечек macOS.
+
+[Нативная приёмка от 23.12.2026](specs/native-window-picker-smoke.md#результат-23122026)
+прошла три сценария на собственном стенде. Ограничения проверки указаны
+в отчёте; результат не означает поддержку всех приложений.
