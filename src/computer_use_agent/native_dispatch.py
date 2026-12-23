@@ -114,10 +114,10 @@ class TextSubject(_Contract):
         if (
             type(self.grant) is not TextGrant
             or self.grant.request.identity is not self.identity
-            or self.grant.request.baseline != self.baseline
-            or self.grant.request.desired_text != self.desired
             or type(self.baseline) is not str
             or type(self.desired) is not str
+            or self.grant.request.baseline != self.baseline
+            or self.grant.request.desired_text != self.desired
             or not _token(self.plan_token)
             or not _token(self.token)
         ):
@@ -247,7 +247,7 @@ class DomainUnavailable(_Contract):
     reason: str = "unavailable"
 
     def _validate(self) -> None:
-        if self.reason != "unavailable" or type(self.reason) is not str:
+        if type(self.reason) is not str or self.reason != "unavailable":
             _invalid()
 
 
@@ -477,12 +477,27 @@ class DispatchPermit(_Private):
         self._grant: DispatchGrant | None = None
         self._denial: DispatchDenied | None = None
         self._revoked = False
+        self._control_reason: str | None = None
+        self._receipts: list[StopReceipt] = []
         self._ticket = DispatchTicket()
         self._stopped_signal = asyncio.Event()
         stop.subscribe(self._cancel)
 
     def _cancel(self) -> None:
-        self.stop_unclaimed("cancelled")
+        self._owner_stop("cancelled")
+
+    @property
+    def owner_stop_reason(self) -> str | None:
+        """Read explicit owner withdrawal separately from terminal cleanup."""
+        with self._lock:
+            return self._control_reason
+
+    def _owner_stop(self, reason: str) -> StopReceipt:
+        self._check_reason(reason)
+        with self._lock:
+            if self._control_reason != "cancelled":
+                self._control_reason = reason
+        return self._seal_ledger(reason)
 
     @property
     def subject(self) -> Subject:
@@ -507,9 +522,17 @@ class DispatchPermit(_Private):
 
     def stop_unclaimed(self, reason: str) -> StopReceipt:
         """Seal before abandoning a handoff, even from a native thread."""
-        allowed = _APP_REASONS | {"content_changed"}
+        return self._seal_ledger(reason)
+
+    def _check_reason(self, reason: str) -> None:
+        allowed = _APP_REASONS | (
+            {"content_changed"} if type(self.subject) is TextSubject else set()
+        )
         if type(reason) is not str or reason not in allowed:
             _invalid()
+
+    def _seal_ledger(self, reason: str) -> StopReceipt:
+        self._check_reason(reason)
         with self._lock:
             if self._phase == "OPEN":
                 self._phase, self._reason = "STOPPED", reason
@@ -517,8 +540,19 @@ class DispatchPermit(_Private):
                 self._reason = reason
             self._revoked = True
             receipt = StopReceipt(self, self._phase)
+            self._receipts.append(receipt)
         self._authority.source.loop.call_soon_threadsafe(self._stopped_signal.set)
         return receipt
+
+    def authenticates_stop(self, value: object) -> bool:
+        """Require the actual exact ledger receipt, never just matching fields."""
+        with self._lock:
+            return (
+                type(value) is StopReceipt
+                and value.permit is self
+                and any(value is receipt for receipt in self._receipts)
+                and value.phase == self._phase
+            )
 
     def accepts_denial(self, value: object) -> bool:
         """Reject fabricated, foreign or claimed-style denial completions."""
@@ -526,7 +560,7 @@ class DispatchPermit(_Private):
             return self._phase == "STOPPED" and value is self._denial
 
     def _deny(self, ticket: DispatchTicket, reason: str) -> DispatchDenied:
-        self.stop_unclaimed(reason)
+        self._seal_ledger(reason)
         with self._lock:
             # A repeated claim after CLAIMED cannot produce absence proof.
             if self._phase == "CLAIMED":
@@ -674,6 +708,12 @@ class OwnerControl(_Private):
     def __init__(self, authority: LoopOwnedAuthority) -> None:
         """Keep the owner capability separate from worker permits."""
         self._authority = authority
+        self._request: RequestControl | None = None
+
+    def current_request(self) -> RequestControl | None:
+        """Return an exact bound owner handle without private Session reads."""
+        self._authority._on_loop()  # noqa: SLF001
+        return self._request
 
     def _mint(self, subject: Subject) -> OwnerLease:
         authority = self._authority
@@ -725,6 +765,7 @@ class OwnerControl(_Private):
             stop=stop,
         )
         authority._permits.append(permit)  # noqa: SLF001
+        self._request = RequestControl(self, permit, lease)
         return permit
 
     def revoke(self, lease: OwnerLease) -> None:
@@ -737,7 +778,7 @@ class OwnerControl(_Private):
         del authority._leases[id(lease)]  # noqa: SLF001
         for permit in authority._permits:  # noqa: SLF001
             if permit._lease.subject.token is lease.subject.token:  # noqa: SLF001
-                permit.stop_unclaimed("denied")
+                permit._owner_stop("denied")  # noqa: SLF001
 
     def stop(self, permit: DispatchPermit, reason: str) -> StopReceipt:
         """Seal an exact owned request without claiming or retrying."""
@@ -746,7 +787,34 @@ class OwnerControl(_Private):
             _invalid()
         if reason == "cancelled":
             permit._stop.cancel()  # noqa: SLF001
-        return permit.stop_unclaimed(reason)
+        return permit._owner_stop(reason)  # noqa: SLF001
+
+
+@dataclass(frozen=True, repr=False, init=False)
+class RequestControl(_Contract):
+    """Trusted UI handle bound permanently to exactly one accepted request."""
+
+    owner: OwnerControl
+    permit: DispatchPermit
+    lease: OwnerLease
+
+    def _validate(self) -> None:
+        if (
+            type(self.owner) is not OwnerControl
+            or type(self.permit) is not DispatchPermit
+            or type(self.lease) is not OwnerLease
+            or self.permit._authority is not self.owner._authority  # noqa: SLF001
+            or self.permit._lease is not self.lease  # noqa: SLF001
+        ):
+            _invalid()
+
+    def revoke(self) -> None:
+        """Revoke only this request's original lease generation."""
+        self.owner.revoke(self.lease)
+
+    def stop(self, reason: str = "cancelled") -> StopReceipt:
+        """Stop only this request without resolving client identifiers."""
+        return self.owner.stop(self.permit, reason)
 
 
 class LoopOwnedAuthority(_Private):

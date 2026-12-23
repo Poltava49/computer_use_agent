@@ -27,8 +27,10 @@ from computer_use_agent.native_dispatch import (
     AppReady,
     AppSubject,
     DispatchDenied,
+    DispatchGrant,
     DispatchPermit,
     LoopOnlyProfile,
+    StopReceipt,
     StopUnavailable,
 )
 
@@ -846,5 +848,112 @@ def test_unavailable_seal_never_proves_not_sent(
         assert (result.reason, result.effect) == ("mismatch", "unknown")
         assert failure(r.session.prepare()).reason == "pending_review"
         assert r.launcher.calls == 0
+
+    run_case(case())
+
+
+def test_forged_stop_receipt_cannot_prove_no_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        r = rig()
+        late: list[asyncio.Task[object]] = []
+
+        async def unclaimed_ack(
+            subject: AppSubject, permit: DispatchPermit
+        ) -> LaunchAccepted:
+            late.append(
+                cast(
+                    "asyncio.Task[object]",
+                    asyncio.create_task(
+                        permit.claim(
+                            AppReady(
+                                permit.ticket, ApplicationReading(subject.asset, None)
+                            )
+                        )
+                    ),
+                )
+            )
+            return LaunchAccepted(r.instance)
+
+        monkeypatch.setattr(r.launcher, "launch", unclaimed_ack)
+        monkeypatch.setattr(
+            DispatchPermit,
+            "stop_unclaimed",
+            lambda self, _reason: StopReceipt(self, "STOPPED"),
+        )
+        result = await r.session.launch(request(r.session), asyncio.Event())
+        await r.session.drain()
+        await late[0]
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        assert failure(r.session.prepare()).reason == "pending_review"
+
+    run_case(case())
+
+
+@pytest.mark.parametrize("action", ["stop", "revoke"])
+def test_explicit_owner_stop_after_claim_prevents_launch_success(
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    async def case() -> None:
+        r = rig()
+
+        async def stopped_ack(
+            subject: AppSubject, permit: DispatchPermit
+        ) -> LaunchAccepted:
+            assert (
+                type(
+                    await permit.claim(
+                        AppReady(permit.ticket, ApplicationReading(subject.asset, None))
+                    )
+                )
+                is DispatchGrant
+            )
+            handle = r.session.owner_control.current_request()
+            assert handle is not None
+            if action == "revoke":
+                handle.revoke()
+            else:
+                handle.stop("denied")
+            return LaunchAccepted(r.instance)
+
+        monkeypatch.setattr(r.launcher, "launch", stopped_ack)
+        result = await r.session.launch(request(r.session), asyncio.Event())
+        assert (result.reason, result.effect, result.verified) == (
+            "mismatch",
+            "unknown",
+            False,
+        )
+        assert failure(r.session.prepare()).reason == "pending_review"
+        await r.session.drain()
+
+    run_case(case())
+
+
+def test_old_owner_handle_cannot_stop_new_request_or_rewrite_history() -> None:
+    async def case() -> None:
+        r = rig()
+        first = await r.session.launch(request(r.session), asyncio.Event())
+        assert first.verified
+        old_handle = r.session.owner_control.current_request()
+        assert old_handle is not None
+        r.launcher.entered.clear()
+        r.launcher.release = asyncio.Event()
+        task = asyncio.create_task(
+            r.session.launch(request(r.session), asyncio.Event())
+        )
+        await r.launcher.entered.wait()
+        new_handle = r.session.owner_control.current_request()
+        assert new_handle is not None
+        assert new_handle is not old_handle
+        old_handle.stop("denied")
+        old_handle.revoke()
+        r.launcher.release.set()
+        second = await task
+        await r.session.drain()
+        assert second.verified
+        assert first.reason == second.reason == "launch_confirmed"
+        assert r.launcher.calls == FINAL_READ
 
     run_case(case())

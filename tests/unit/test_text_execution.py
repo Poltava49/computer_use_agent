@@ -13,6 +13,7 @@ import pytest
 from computer_use_agent import Status
 from computer_use_agent.native_dispatch import (
     DispatchDenied,
+    DispatchGrant,
     DispatchPermit,
     LoopOnlyProfile,
     StopUnavailable,
@@ -1082,5 +1083,49 @@ def test_unavailable_text_seal_preserves_unknown_pending(
         assert isinstance(prepared, TextActionResult)
         assert prepared.reason == "pending_review"
         assert stand.writes == 0
+
+    run(case())
+
+
+@pytest.mark.parametrize("action", ["stop", "revoke"])
+def test_explicit_owner_stop_after_claim_prevents_text_success(
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    async def case() -> None:
+        stand = Stand()
+        plan = await stand.plan()
+
+        async def stopped_ack(subject: TextSubject, permit: DispatchPermit) -> bool:
+            assert (
+                type(
+                    await permit.claim(
+                        TextReady(
+                            permit.ticket,
+                            stand.info,
+                            TextReading(stand.info, stand.text),
+                        )
+                    )
+                )
+                is DispatchGrant
+            )
+            handle = stand.session.owner_control.current_request()
+            assert handle is not None
+            if action == "revoke":
+                handle.revoke()
+            else:
+                handle.stop("denied")
+            stand.writes += 1
+            stand.text = subject.desired
+            return True
+
+        monkeypatch.setattr(stand, "write", stopped_ack)
+        result = await stand.session.apply(plan, asyncio.Event())
+        assert (result.reason, result.effect, result.verified) == (
+            "mismatch",
+            "unknown",
+            False,
+        )
+        await stand.session.drain()
 
     run(case())

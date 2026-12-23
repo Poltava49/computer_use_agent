@@ -281,7 +281,9 @@ class LaunchSession(_Private):
                 else "unsupported"
             )
             receipt = operation.permit.stop_unclaimed(safe)
-            if type(receipt) is not StopReceipt:
+            if type(
+                receipt
+            ) is not StopReceipt or not operation.permit.authenticates_stop(receipt):
                 operation.uncertain = True
 
     def _allowed(self) -> bool:
@@ -320,8 +322,9 @@ class LaunchSession(_Private):
             or (operation.stop is not None and operation.stop.cancelled())
         ):
             return "cancelled"
-        if operation.stop_reason is not None:
-            return operation.stop_reason
+        reason = operation.stop_reason or self._owner_guard(operation)
+        if reason is not None:
+            return reason
         if not self._allowed():
             return "mismatch" if operation.possible_dispatch else "denied"
         if self._clock() >= operation.deadline:
@@ -329,6 +332,15 @@ class LaunchSession(_Private):
         if not operation.possible_dispatch and self._clock() >= operation.expires:
             return "stale"
         return None
+
+    @staticmethod
+    def _owner_guard(operation: _Operation) -> str | None:
+        reason = (
+            operation.permit.owner_stop_reason if operation.permit is not None else None
+        )
+        if reason is None or reason == "cancelled" or not operation.possible_dispatch:
+            return reason
+        return "timeout" if reason in {"budget", "stale"} else "mismatch"
 
     def _guarded(self, operation: _Operation) -> LaunchResult | None:
         reason = self._guard(operation)

@@ -31,6 +31,7 @@ from computer_use_agent.native_dispatch import (
     NativeStatus,
     OwnerLease,
     ReadStateUnavailable,
+    StopReceipt,
     StopSource,
     StopUnavailable,
     TextAuthoritySource,
@@ -559,6 +560,54 @@ def test_forged_receipt_and_grant_cannot_become_dispatch_proof() -> None:
         forged_grant = DispatchGrant(permit, subject, permit.ticket, 0, None)
         with pytest.raises(ValueError, match=r"^Invalid dispatch contract$"):
             permit.native_status(forged_grant)
+        await stop.close()
+
+    run(case())
+
+
+class HostileEquality:
+    __hash__ = None  # type: ignore[assignment]
+
+    def __eq__(self, _other: object) -> bool:
+        message = "secret-marker"
+        raise RuntimeError(message)
+
+
+def test_hostile_equality_is_not_called_before_exact_shape() -> None:
+    with pytest.raises(ValueError, match=r"^Invalid dispatch contract$"):
+        DomainUnavailable(HostileEquality())
+    subject = text_subject()
+    with pytest.raises(ValueError, match=r"^Invalid dispatch contract$"):
+        TextSubject(
+            subject.identity,
+            HostileEquality(),
+            subject.desired,
+            subject.grant,
+            object(),
+            object(),
+        )
+
+
+def test_stop_receipt_requires_exact_ledger_mint_and_same_permit() -> None:
+    async def case() -> None:
+        _, authority, subject, stop = setup()
+        permit = authority.owner.mint_permit(
+            subject, authority.owner.mint_app_lease(subject), 5.0, 10.0, stop
+        )
+        other_subject = AppSubject(AssetIdentity(), object())
+        other = authority.owner.mint_permit(
+            other_subject,
+            authority.owner.mint_app_lease(other_subject),
+            5.0,
+            10.0,
+            stop,
+        )
+        foreign_receipt = other.stop_unclaimed("denied")
+        assert not permit.authenticates_stop(foreign_receipt)
+        assert not permit.authenticates_stop(StopReceipt(permit, "STOPPED"))
+        receipt = permit.stop_unclaimed("denied")
+        assert permit.authenticates_stop(receipt)
+        assert not permit.authenticates_stop(StopReceipt(permit, "STOPPED"))
         await stop.close()
 
     run(case())

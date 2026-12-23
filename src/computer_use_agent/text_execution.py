@@ -230,7 +230,9 @@ class TextSession:
                 else "unsupported"
             )
             receipt = attempt.permit.stop_unclaimed(safe)
-            if type(receipt) is not StopReceipt:
+            if type(
+                receipt
+            ) is not StopReceipt or not attempt.permit.authenticates_stop(receipt):
                 attempt.uncertain = True
 
     def __repr__(self) -> str:
@@ -518,6 +520,8 @@ class TextSession:
             attempt.stopped = "cancelled"
         if attempt.stopped is not None:
             _stop(attempt.stopped)
+        if attempt.permit is not None and attempt.permit.owner_stop_reason is not None:
+            _stop(attempt.permit.owner_stop_reason)
         self._guard(attempt.budget, attempt.cancelled, attempt.plan)
 
     async def _execute(self, attempt: _Attempt) -> TextActionResult:
