@@ -947,3 +947,73 @@ def test_owner_rechecks_guards_after_completed_worker(
         ).reason == "pending_review"
 
     run(scenario())
+
+
+@pytest.mark.parametrize("phase", ["human", "pre_dispatch", "post_dispatch"])
+def test_consumed_cancellation_beats_timeout_exception_after_event_clear(
+    phase: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        stand = Stand()
+        cancelled, entered, release = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        proposal: TextProposal | None = None
+        request: TextApplyRequest | None = None
+        if phase == "human":
+            observed = await stand.session.observe(asyncio.Event())
+            assert isinstance(observed, TextObservation)
+            proposal = TextProposal(
+                observed.snapshot_id, observed.element_id, "desired"
+            )
+            stand.approval_gate = release
+            entered = stand.approval_entered
+        else:
+            request = await stand.plan()
+            if phase == "post_dispatch":
+                stand.write_gate = release
+                entered = stand.entered
+            else:
+
+                async def hold_read() -> None:
+                    entered.set()
+                    await release.wait()
+
+                stand.read_hook = hold_read
+        original_wait = asyncio.wait
+
+        async def collide(
+            tasks: set[asyncio.Task[object]],
+            *,
+            return_when: str,
+        ) -> tuple[set[asyncio.Task[object]], set[asyncio.Task[object]]]:
+            completed = await original_wait(tasks, return_when=return_when)
+            # Simulate the deadline racing with a successfully consumed pulse.
+            if cancelled.is_set():
+                cancelled.clear()
+                raise TimeoutError
+            return completed
+
+        monkeypatch.setattr(asyncio, "wait", collide)
+
+        async def invoke() -> TextActionResult:
+            if phase == "human":
+                assert proposal is not None
+                result = await stand.session.prepare(proposal, cancelled)
+                assert isinstance(result, TextActionResult)
+                return result
+            assert request is not None
+            return await stand.session.apply(request, cancelled)
+
+        task = asyncio.create_task(invoke())
+        await entered.wait()
+        cancelled.set()
+        result = await task
+        release.set()
+        await stand.session.drain()
+        assert (result.reason, result.effect) == (
+            "cancelled",
+            "unknown" if phase == "post_dispatch" else "not_sent",
+        )
+        assert stand.writes == (1 if phase == "post_dispatch" else 0)
+
+    run(scenario())

@@ -140,6 +140,15 @@ def _result(reason: str, *, dispatched: bool = False) -> TextActionResult:
     return TextActionResult(status, status is Status.COMPLETED, effect, reason)
 
 
+def _consumed(signal: asyncio.Task[bool]) -> bool:
+    return (
+        signal.done()
+        and not signal.cancelled()
+        and signal.exception() is None
+        and signal.result() is True
+    )
+
+
 class TextSession:
     """Bind one retained identity to explicit local approval, never self-approve."""
 
@@ -260,7 +269,7 @@ class TextSession:
         try:
             async with asyncio.timeout(max(0.0, seconds)):
                 await asyncio.wait({task, signal}, return_when=asyncio.FIRST_COMPLETED)
-            if cancelled.is_set() or (signal.done() and not signal.cancelled()):
+            if cancelled.is_set() or _consumed(signal):
                 _stop("cancelled")
             if not task.done():
                 _stop("cancelled")
@@ -272,6 +281,9 @@ class TextSession:
             reason = self._failure(error, cancelled)
         finally:
             signal.cancel()
+        # A consumed pulse remains cancellation even if Event.clear and timeout race.
+        if _consumed(signal):
+            reason = "cancelled"
         if attempt is not None:
             attempt.stopped = reason
         if not task.done():
@@ -446,11 +458,7 @@ class TextSession:
             self._busy = False
 
     def _attempt_guard(self, attempt: _Attempt) -> None:
-        if (
-            attempt.signal is not None
-            and attempt.signal.done()
-            and not attempt.signal.cancelled()
-        ):
+        if attempt.signal is not None and _consumed(attempt.signal):
             attempt.stopped = "cancelled"
         if attempt.stopped is not None:
             _stop(attempt.stopped)
