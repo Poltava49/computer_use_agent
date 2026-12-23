@@ -77,7 +77,8 @@ handle records закрываются в обратном порядке, каж
 owned до завершения isolated R, без dlclose: возможно живые CF refs ещё требуют
 их code/data. Таблица retired, больше CF API не вызываются; результат
 failed/cleanup_unknown/resources_closed=false. Неизвестный CF release не retry.
-Сохранённые handles не выдаются за закрытые и не теряются из owned record. Нельзя использовать таблицу после close или
+Сохранённые handles не выдаются за закрытые и не теряются из owned record.
+Нельзя использовать таблицу после close или
 повторять uncertain close. Successful dlclose означает release ссылки, не
 обещает физическую выгрузку system shared-cache image или bounded OS close.
 
