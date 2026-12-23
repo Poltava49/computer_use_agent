@@ -26,7 +26,7 @@ Python документирует ns-интерфейс и общий macOS ис
 
 В проверенном CPython 3.12.13 macOS branch использует `mach_absolute_time()`
 и integer timebase conversion; clock info сообщает `mach_absolute_time()`.
-[CPython pytime.c](https://github.com/python/cpython/blob/v3.12.13/Python/pytime.c#L1150).
+[CPython pytime.c](https://github.com/python/cpython/blob/v3.12.13/Python/pytime.c).
 Эта ссылка объясняет источник, но не проверяет Swift helper или другой binary.
 
 Public factory `create_macos_clock_profile()` не принимает source, callback,
@@ -92,7 +92,7 @@ Native_now допускается на owner и native threads. Он читае�
 **никогда не вызывает owner `Clock.__call__`**, policy, approval или Event.
 
 Backend context сериализует короткое чтение builtin reader и проверку last sample.
-Native reads не удерживают permit/selection lock и не ждут owner callback/Future.
+Clock module не приобретает permit/selection locks и не ждёт owner callback/Future.
 Нет async join или worker lifecycle в clock module. Равный sample допустим;
 уменьшение sample закрывает context. Линеаризация относится к sample acquisition,
 а не порядку возврата результатов разных preempted threads.
