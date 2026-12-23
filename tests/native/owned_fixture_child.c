@@ -11,6 +11,18 @@
 #error fixed CUA_FIXTURE_VARIANT must equal 1 or 2
 #endif
 
+#define CUA_FIXTURE_IDENTIFIER "com.poltava49.computer-use-agent.fixture"
+/* Identical metadata for A and B; the two reachable code variants still differ.
+ * This is a console Mach-O, not a Cocoa bundle or a GUI application. */
+__attribute__((used, section("__TEXT,__info_plist")))
+static const char fixture_info[] =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+    "<plist version=\"1.0\"><dict>"
+    "<key>CFBundleIdentifier</key><string>" CUA_FIXTURE_IDENTIFIER "</string>"
+    "<key>CFBundleVersion</key><string>1</string>"
+    "<key>CFBundleShortVersionString</key><string>1.0</string>"
+    "</dict></plist>";
+
 static int child_main(int argc, char **argv) {
     if (argc != 4 || !cua_valid_root(argv[3]) || !cua_valid_environment()) return 1;
     int other = strcmp(argv[2], "other") == 0;
