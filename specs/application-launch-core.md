@@ -186,7 +186,8 @@ worker новые операции получают `busy`; старую offer �
 Reservation хранит retained worker, shared stop-latch и монотонный флаг
 `possible_dispatch`. В pending она переходит только после этой границы,
 если запрос завершился с unknown. Pending хранит выбранный asset, доступный
-точный instance hint и исходный terminal result. Пока pending есть, prepare и launch возвращают
+точный instance hint и исходный terminal result. Пока pending есть,
+prepare и launch возвращают
 `pending_review` без новой отправки. Последующие предложения и действия сами
 не запускаются. Поздние исключения worker извлекаются без изменения результата.
 
