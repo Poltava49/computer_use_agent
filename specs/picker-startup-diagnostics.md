@@ -1,6 +1,7 @@
 # Диагностика startup window picker — #46
 
-Статус: **SPEC ONLY**, ожидает root и независимого review до кода.
+Статус: контракт принят root и независимым reviewer в `66bc9c6` до кода.
+Реализация проходит проверки и review в PR #63; приёмка AC фиксируется отдельно.
 База: main `abce388`. Цель — объяснимый закрытый failure snapshot в двух
 subprocess путях `tests/integration/test_window_picker_stdio.py`: SDK stdio
 и direct asyncio. Это не исправление предполагаемой первопричины всех отказов.
@@ -225,4 +226,5 @@ regression и fake-clock tests не зависят от scheduler sleeps.
 Порядок: spec commit → root+independent acceptance → координационная команда
 главного агента на RED/implementation в уже разрешённом пользователем цикле.
 Новое подтверждение пользователя для offline кода/тестов не требуется.
-Этот документ не разрешает реализацию до команды root и не объявляет #46 solved.
+Команда root на реализацию выдана после принятия `66bc9c6`.
+Документ не объявляет первоначальную причину startup failures устранённой.
