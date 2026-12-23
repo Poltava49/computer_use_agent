@@ -23,6 +23,14 @@ from computer_use_agent.application_launch_contracts import (
     LaunchRequest,
     LaunchResult,
 )
+from computer_use_agent.native_dispatch import (
+    AppReady,
+    AppSubject,
+    DispatchDenied,
+    DispatchPermit,
+    LoopOnlyProfile,
+    StopUnavailable,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Coroutine
@@ -88,7 +96,14 @@ class Launcher:
         self.release: asyncio.Event | None = None
         self.error: Exception | None = None
 
-    async def launch(self, asset: AssetIdentity) -> LaunchAccepted | LaunchRejected:
+    async def launch(
+        self, subject: AppSubject, permit: DispatchPermit
+    ) -> LaunchAccepted | LaunchRejected | DispatchDenied:
+        claimed = await permit.claim(
+            AppReady(permit.ticket, ApplicationReading(subject.asset, None))
+        )
+        if type(claimed) is DispatchDenied:
+            return claimed
         self.calls += 1
         self.entered.set()
         if self.release:
@@ -124,6 +139,7 @@ def rig() -> Rig:
         launcher,
         policy=control,
         clock=control,
+        dispatch_profile=LoopOnlyProfile(),
     )
     return Rig(asset, instance, control, reader, verifier, launcher, session)
 
@@ -774,3 +790,61 @@ def test_admission_time_is_part_of_request_budget(
             await task
 
     run_case(exercise())
+
+
+def test_queued_claim_is_sealed_before_unclaimed_ack_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        r = rig()
+        late: list[asyncio.Task[object]] = []
+
+        async def unclaimed_ack(
+            subject: AppSubject, permit: DispatchPermit
+        ) -> LaunchAccepted:
+            late.append(
+                cast(
+                    "asyncio.Task[object]",
+                    asyncio.create_task(
+                        permit.claim(
+                            AppReady(
+                                permit.ticket, ApplicationReading(subject.asset, None)
+                            )
+                        )
+                    ),
+                )
+            )
+            return LaunchAccepted(r.instance)
+
+        monkeypatch.setattr(r.launcher, "launch", unclaimed_ack)
+        result = await r.session.launch(request(r.session), asyncio.Event())
+        await r.session.drain()
+        assert (result.reason, result.effect) == ("unsupported", "not_sent")
+        assert type(await late[0]) is DispatchDenied
+        assert r.launcher.calls == r.verifier.calls == 0
+
+    run_case(case())
+
+
+def test_unavailable_seal_never_proves_not_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        r = rig()
+
+        async def no_claim(
+            subject: AppSubject, permit: DispatchPermit
+        ) -> LaunchAccepted:
+            return LaunchAccepted(r.instance)
+
+        monkeypatch.setattr(r.launcher, "launch", no_claim)
+        monkeypatch.setattr(
+            DispatchPermit, "stop_unclaimed", lambda *_args: StopUnavailable()
+        )
+        result = await r.session.launch(request(r.session), asyncio.Event())
+        await r.session.drain()
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        assert failure(r.session.prepare()).reason == "pending_review"
+        assert r.launcher.calls == 0
+
+    run_case(case())

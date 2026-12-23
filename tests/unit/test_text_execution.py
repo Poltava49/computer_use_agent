@@ -6,10 +6,19 @@ import asyncio
 import traceback
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
+from uuid import uuid4
 
 import pytest
 
 from computer_use_agent import Status
+from computer_use_agent.native_dispatch import (
+    DispatchDenied,
+    DispatchPermit,
+    LoopOnlyProfile,
+    StopUnavailable,
+    TextReady,
+    TextSubject,
+)
 from computer_use_agent.text_contracts import (
     TextActionResult,
     TextApplyRequest,
@@ -93,6 +102,7 @@ class Stand:
             approval=self,
             policy=self,
             clock=self.clock,
+            dispatch_profile=LoopOnlyProfile(),
         )
 
     def allowed(self) -> bool:
@@ -109,7 +119,15 @@ class Stand:
             await self.read_hook()
         return TextReading(self.info, self.text)
 
-    async def write(self, identity: TextIdentity, desired_text: str) -> bool:
+    async def write(
+        self, subject: TextSubject, permit: DispatchPermit
+    ) -> bool | DispatchDenied:
+        claimed = await permit.claim(
+            TextReady(permit.ticket, self.info, TextReading(self.info, self.text))
+        )
+        if type(claimed) is DispatchDenied:
+            return claimed
+        desired_text = subject.desired
         self.writes += 1
         self.entered.set()
         if self.write_gate:
@@ -1017,3 +1035,52 @@ def test_consumed_cancellation_beats_timeout_exception_after_event_clear(
         assert stand.writes == (1 if phase == "post_dispatch" else 0)
 
     run(scenario())
+
+
+def test_claimed_exception_preserves_pending_until_independent_observation() -> None:
+    async def case() -> None:
+        stand = Stand()
+        plan = await stand.plan()
+        stand.ack = EOFError("private-marker")
+        result = await stand.session.apply(plan, asyncio.Event())
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        await stand.session.drain()
+        prepared = await stand.session.prepare(
+            TextProposal(str(uuid4()), str(uuid4()), "next"),
+            asyncio.Event(),
+        )
+        assert isinstance(prepared, TextActionResult)
+        assert prepared.reason == "pending_review"
+        assert stand.writes == 1
+        observed = await stand.session.observe(asyncio.Event())
+        assert isinstance(observed, TextObservation)
+        assert stand.writes == 1
+
+    run(case())
+
+
+def test_unavailable_text_seal_preserves_unknown_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        stand = Stand()
+        plan = await stand.plan()
+
+        async def no_claim(subject: TextSubject, permit: DispatchPermit) -> bool:
+            return True
+
+        monkeypatch.setattr(stand, "write", no_claim)
+        monkeypatch.setattr(
+            DispatchPermit, "stop_unclaimed", lambda *_args: StopUnavailable()
+        )
+        result = await stand.session.apply(plan, asyncio.Event())
+        await stand.session.drain()
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        prepared = await stand.session.prepare(
+            TextProposal(str(uuid4()), str(uuid4()), "next"), asyncio.Event()
+        )
+        assert isinstance(prepared, TextActionResult)
+        assert prepared.reason == "pending_review"
+        assert stand.writes == 0
+
+    run(case())

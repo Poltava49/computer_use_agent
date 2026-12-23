@@ -3,7 +3,14 @@
 """Private text capabilities and ports; never serialize application content."""
 
 from dataclasses import dataclass, field
-from typing import Never, Protocol
+from typing import TYPE_CHECKING, Never, Protocol
+
+if TYPE_CHECKING:
+    from computer_use_agent.native_dispatch import (
+        DispatchDenied,
+        DispatchPermit,
+        TextSubject,
+    )
 
 from computer_use_agent.text_contracts import TextProposal
 
@@ -157,10 +164,12 @@ class TextReader(Protocol):
 
 
 class TextWriter(Protocol):
-    """Begin one write at entry; False guarantees no application."""
+    """Claim once at final dispatch; False guarantees no application."""
 
-    async def write(self, identity: TextIdentity, desired_text: str) -> bool:
-        """ACK is not proof; do not hide an unguarded dispatch queue."""
+    async def write(
+        self, subject: "TextSubject", permit: "DispatchPermit"
+    ) -> "bool | DispatchDenied":
+        """ACK is not proof; every queue must carry the mandatory permit."""
         ...
 
 

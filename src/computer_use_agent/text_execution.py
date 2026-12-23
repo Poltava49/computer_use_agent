@@ -9,6 +9,18 @@ from typing import Never, cast
 from uuid import uuid4
 
 from computer_use_agent import Status
+from computer_use_agent.native_dispatch import (
+    DispatchDenied,
+    DispatchPermit,
+    LoopOnlyProfile,
+    LoopOwnedAuthority,
+    NativeProfile,
+    OwnerControl,
+    StopReceipt,
+    StopSource,
+    TextAuthoritySource,
+    TextSubject,
+)
 from computer_use_agent.text_contracts import (
     PreparedTextPlan,
     TextActionResult,
@@ -105,7 +117,15 @@ class _Attempt:
     budget: _Budget
     cancelled: asyncio.Event
     stopped: str | None = None
-    dispatched: bool = False
+    uncertain: bool = False
+    permit: DispatchPermit | None = None
+    stop_source: StopSource | None = None
+
+    @property
+    def dispatched(self) -> bool:
+        """Use final claim rather than queue entry as dispatch truth."""
+        return self.uncertain or (self.permit is not None and self.permit.claimed)
+
     task: asyncio.Task[TextActionResult] | None = None
     signal: asyncio.Task[bool] | None = None
 
@@ -163,6 +183,7 @@ class TextSession:
         approval: LocalApproval,
         policy: TextPolicy,
         clock: Clock,
+        dispatch_profile: LoopOnlyProfile | NativeProfile,
     ) -> None:
         """Keep private capabilities in memory; no native or model operations."""
         if type(identity) is not TextIdentity:
@@ -171,6 +192,8 @@ class TextSession:
         self._probe, self._reader, self._verifier = probe, reader, verifier
         self._writer, self._approval, self._policy = writer, approval, policy
         self._clock = clock
+        self._dispatch_profile = dispatch_profile
+        self._dispatch_authority: LoopOwnedAuthority | None = None
         self._owner = object()
         self._generation = 0
         self._busy = False
@@ -179,6 +202,36 @@ class TextSession:
         self._pending: _Attempt | None = None
         self._retiring: asyncio.Task[object] | None = None
         self._tasks: set[asyncio.Task[object]] = set()
+
+    @property
+    def owner_control(self) -> OwnerControl:
+        """Return the trusted owner control after an accepted apply."""
+        if self._dispatch_authority is None:
+            invalid()
+        return self._dispatch_authority.owner
+
+    @staticmethod
+    def _seal(attempt: _Attempt, reason: str) -> None:
+        if attempt.stop_source is not None and reason == "cancelled":
+            attempt.stop_source.cancel()
+        if attempt.permit is not None:
+            safe = (
+                reason
+                if reason
+                in {
+                    "cancelled",
+                    "denied",
+                    "budget",
+                    "stale",
+                    "target_changed",
+                    "unsupported",
+                    "content_changed",
+                }
+                else "unsupported"
+            )
+            receipt = attempt.permit.stop_unclaimed(safe)
+            if type(receipt) is not StopReceipt:
+                attempt.uncertain = True
 
     def __repr__(self) -> str:
         """Avoid exposing private references or content in diagnostics."""
@@ -286,6 +339,7 @@ class TextSession:
             reason = "cancelled"
         if attempt is not None:
             attempt.stopped = reason
+            self._seal(attempt, reason)
         if not task.done():
             self._retiring = cast("asyncio.Task[object]", task)
         _stop(reason)
@@ -458,6 +512,8 @@ class TextSession:
             self._busy = False
 
     def _attempt_guard(self, attempt: _Attempt) -> None:
+        if attempt.stop_source is not None and attempt.stop_source.cancelled():
+            attempt.stopped = "cancelled"
         if attempt.signal is not None and _consumed(attempt.signal):
             attempt.stopped = "cancelled"
         if attempt.stopped is not None:
@@ -465,6 +521,23 @@ class TextSession:
         self._guard(attempt.budget, attempt.cancelled, attempt.plan)
 
     async def _execute(self, attempt: _Attempt) -> TextActionResult:
+        try:
+            result = await self._execute_guarded(attempt)
+            if result.effect == "not_sent":
+                self._seal(attempt, result.reason)
+                if attempt.dispatched:
+                    result = _result(
+                        "cancelled" if result.reason == "cancelled" else "mismatch",
+                        dispatched=True,
+                    )
+            if result.effect == "unknown" and attempt.dispatched:
+                self._pending = attempt
+            return result
+        finally:
+            if attempt.stop_source is not None:
+                await attempt.stop_source.close()
+
+    async def _execute_guarded(self, attempt: _Attempt) -> TextActionResult:
         try:
             self._attempt_guard(attempt)
             info = await self._probe.inspect()
@@ -483,29 +556,73 @@ class TextSession:
                     _stop("content_changed")
                 return _result("already_set")
             self._attempt_guard(attempt)
-            # This synchronous boundary is the actual port entry, not task creation.
-            attempt.dispatched = True
-            self._pending = attempt
-            ack = await self._writer.write(self._identity, attempt.plan.desired)
-            self._attempt_guard(attempt)
-            if type(ack) is not bool:
-                _stop("mismatch")
-            if not ack:
-                return _result("rejected", dispatched=True)
-            check = await self._verifier.read(self._identity)
-            self._attempt_guard(attempt)
-            self._reading(check)
-            if check.text != attempt.plan.desired:
-                _stop("mismatch")
-            return _result("confirmed", dispatched=True)
+            return await self._dispatch(attempt)
         except asyncio.CancelledError:
             return _result("cancelled", dispatched=attempt.dispatched)
         except _StopError as error:
             return _result(error.reason, dispatched=attempt.dispatched)
         except Exception as error:  # noqa: BLE001
+            self._seal(attempt, "unsupported")
             return _result(
                 self._failure(error, attempt.cancelled), dispatched=attempt.dispatched
             )
+
+    async def _dispatch(self, attempt: _Attempt) -> TextActionResult:
+        permit = attempt.permit
+        if permit is None or type(permit.subject) is not TextSubject:
+            invalid()
+        ack = await self._writer.write(permit.subject, permit)
+        if permit.claimed:
+            self._pending = attempt
+        if type(ack) is DispatchDenied and permit.accepts_denial(ack):
+            self._attempt_guard(attempt)
+            _stop(ack.reason)
+        if not permit.claimed:
+            self._seal(attempt, "unsupported")
+            if attempt.dispatched:
+                _stop("mismatch")
+            self._attempt_guard(attempt)
+            _stop("unsupported")
+        self._attempt_guard(attempt)
+        if type(ack) is not bool:
+            _stop("mismatch")
+        if not ack:
+            return _result("rejected", dispatched=True)
+        check = await self._verifier.read(self._identity)
+        self._attempt_guard(attempt)
+        self._reading(check)
+        if check.text != attempt.plan.desired:
+            _stop("mismatch")
+        return _result("confirmed", dispatched=True)
+
+    def _bind_dispatch(self, attempt: _Attempt) -> None:
+        plan, budget, cancelled = attempt.plan, attempt.budget, attempt.cancelled
+        authority = LoopOwnedAuthority(
+            TextAuthoritySource(
+                asyncio.get_running_loop(),
+                self._policy,
+                self._approval,
+                self._clock,
+            ),
+            self._dispatch_profile,
+        )
+        self._dispatch_authority = authority
+        subject = TextSubject(
+            self._identity,
+            plan.baseline,
+            plan.desired,
+            plan.grant,
+            object(),
+            object(),
+        )
+        attempt.stop_source = StopSource(cancelled)
+        attempt.permit = authority.owner.mint_permit(
+            subject,
+            authority.owner.mint_text_lease(subject),
+            budget.started + _MACHINE,
+            plan.expires,
+            attempt.stop_source,
+        )
 
     async def apply(
         self,
@@ -528,6 +645,7 @@ class TextSession:
             budget = _Budget(self._clock())
             self._guard(budget, cancelled, plan)
             attempt = _Attempt(plan, budget, cancelled)
+            self._bind_dispatch(attempt)
             # _wait retains the task before waiting; _execute guards in its entry.
             coroutine = self._execute(attempt)
             result = await self._wait(
@@ -537,30 +655,44 @@ class TextSession:
             if result.effect != "unknown":
                 self._pending = None
         except asyncio.CancelledError:
-            if attempt is not None:
-                attempt.stopped = "cancelled"
-            return _result(
-                "cancelled", dispatched=attempt is not None and attempt.dispatched
-            )
+            return self._failed_apply(attempt, "cancelled")
         except _StopError as error:
-            return _result(
-                error.reason, dispatched=attempt is not None and attempt.dispatched
-            )
+            return self._failed_apply(attempt, error.reason)
         except Exception:  # noqa: BLE001
-            if attempt is not None:
-                attempt.stopped = "unsupported"
-            return _result(
-                "cancelled" if cancelled.is_set() else "unsupported",
-                dispatched=attempt is not None and attempt.dispatched,
+            return self._failed_apply(
+                attempt, "cancelled" if cancelled.is_set() else "unsupported"
             )
         finally:
+            self._finish_attempt(attempt)
             self._busy = False
         return result
+
+    def _failed_apply(self, attempt: _Attempt | None, reason: str) -> TextActionResult:
+        if attempt is not None:
+            attempt.stopped = reason
+            self._seal(attempt, reason)
+        return _result(reason, dispatched=attempt is not None and attempt.dispatched)
+
+    def _finish_attempt(self, attempt: _Attempt | None) -> None:
+        if attempt is None:
+            return
+        self._seal(attempt, attempt.stopped or "unsupported")
+        if attempt.dispatched and (
+            attempt.stopped is not None
+            or attempt.task is None
+            or not attempt.task.done()
+        ):
+            self._pending = attempt
 
     async def drain(self) -> None:
         """Owner-only task cleanup; no retry, reconciliation or result rewrite."""
         interrupted = False
         while self._tasks:
+            for task in tuple(self._tasks):
+                if task.done():
+                    self._consume(task)
+            if not self._tasks:
+                break
             batch = asyncio.gather(*tuple(self._tasks), return_exceptions=True)
             while not batch.done():
                 try:

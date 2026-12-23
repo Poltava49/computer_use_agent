@@ -2,7 +2,9 @@
 
 Проект для [issue #53](https://github.com/Poltava49/computer_use_agent/issues/53).
 База: main `b7d3f234c3facf422e75585ea1b74fb9979e528a`.
-Статус: **проект, до независимого ревью код не писать**.
+Статус: **принято root и независимым reviewer до кода**.
+Принятый HEAD: `2e609bea578a67768a42dd58f311552fd47a6d13`.
+Реализация этого этапа остаётся fake-only; real native factory не проверяется.
 Сохраняются [ядро запуска](application-launch-core.md), [ядро текста](text-edit-core.md),
 публичные DTO и полные таблицы 14/15 исходов. Checkbox/window код не меняется.
 

@@ -7,6 +7,13 @@ import json
 import sys
 from dataclasses import dataclass, replace
 
+from computer_use_agent.native_dispatch import (
+    DispatchDenied,
+    DispatchPermit,
+    LoopOnlyProfile,
+    TextReady,
+    TextSubject,
+)
 from computer_use_agent.text_contracts import (
     PreparedTextPlan,
     TextApplyRequest,
@@ -71,7 +78,19 @@ class Writer:
     def __init__(self, state: State) -> None:
         self.state = state
 
-    async def write(self, identity: TextIdentity, desired_text: str) -> bool:
+    async def write(
+        self, subject: TextSubject, permit: DispatchPermit
+    ) -> bool | DispatchDenied:
+        claimed = await permit.claim(
+            TextReady(
+                permit.ticket,
+                self.state.info,
+                TextReading(self.state.info, self.state.text),
+            )
+        )
+        if type(claimed) is DispatchDenied:
+            return claimed
+        identity, desired_text = subject.identity, subject.desired
         assert identity is self.state.identity
         self.state.writes += 1
         if self.state.entered is not None:
@@ -157,6 +176,7 @@ async def exercise() -> dict[str, object]:
         approval=Approval(),
         policy=control,
         clock=control,
+        dispatch_profile=LoopOnlyProfile(),
     )
     desired = " \r\n\x00e\u0301🦊 "
     reasons: list[str] = []
