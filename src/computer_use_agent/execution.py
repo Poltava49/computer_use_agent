@@ -212,14 +212,28 @@ class Session:
                 sent=self._pending is not None and self._pending is not old_pending,
             )
         except TimeoutError:
-            return _result("timeout") if self._pending else _result("budget")
+            reason = "timeout" if self._pending else "budget"
+            if (
+                cancelled.is_set()
+                and self._pending is not None
+                and self._pending is not old_pending
+            ):
+                reason = "cancelled"
+            return _result(reason, sent=reason == "cancelled")
         except OSError as error:
             before_send = (
                 "target_changed"
                 if isinstance(error, TargetChangedError)
                 else "unsupported"
             )
-            return _result("mismatch") if self._pending else _result(before_send)
+            reason = "mismatch" if self._pending else before_send
+            if (
+                cancelled.is_set()
+                and self._pending is not None
+                and self._pending is not old_pending
+            ):
+                reason = "cancelled"
+            return _result(reason, sent=reason == "cancelled")
 
     async def _execute(
         self,
