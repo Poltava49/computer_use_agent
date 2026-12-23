@@ -729,3 +729,48 @@ def test_consumed_cancel_remains_latched_after_event_clear() -> None:
         assert result.reason == "cancelled"
 
     run_case(exercise())
+
+
+def test_admission_time_is_part_of_request_budget(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def exercise() -> None:
+        r = rig()
+        req = request(r.session)
+        monkeypatch.setattr(asyncio.get_running_loop(), "time", r.control)
+        entered, release = asyncio.Event(), asyncio.Event()
+        charged = False
+
+        def admission_policy() -> bool:
+            nonlocal charged
+            if not charged:
+                charged = True
+                r.control.now = 3.0
+            return True
+
+        async def hook(number: int) -> None:
+            entered.set()
+            await release.wait()
+
+        monkeypatch.setattr(r.control, "allowed", admission_policy)
+        r.reader.hook = hook
+        task = asyncio.create_task(r.session.launch(req, asyncio.Event()))
+        try:
+            await entered.wait()
+            r.control.now = 5.0
+            # Advance the scheduler, not real time, through the deadline callback.
+            for _ in range(4):
+                await ready()
+            assert task.done(), "admission must not add another full wait budget"
+            result = await task
+            assert result.reason == "budget"
+            assert result.effect == "not_sent"
+            assert r.launcher.calls == 0
+        finally:
+            if not task.done():
+                task.cancel()
+            release.set()
+            await r.session.drain()
+            await task
+
+    run_case(exercise())

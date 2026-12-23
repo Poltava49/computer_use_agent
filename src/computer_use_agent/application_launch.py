@@ -424,7 +424,7 @@ class LaunchSession(_Private):
     ) -> LaunchResult:
         cancel_waiter = asyncio.create_task(self._watch_cancel(operation))
         try:
-            async with asyncio.timeout(_BUDGET):
+            async with asyncio.timeout(max(0.0, operation.deadline - self._clock())):
                 await asyncio.wait(
                     {worker, cancel_waiter}, return_when=asyncio.FIRST_COMPLETED
                 )
