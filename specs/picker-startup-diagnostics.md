@@ -59,7 +59,8 @@ SDK initializing task наблюдается без чтения/публика�
 Владение задано явно:
 
 - Master/slave остаются у test owner. Helper только временно читает master;
-  phase фиксирует прежние file flags и восстанавливает их после revoke.
+  phase фиксирует прежние file flags и восстанавливает их ровно один раз
+  синхронно внутри revoke, до возврата владельцу права закрыть FD.
 - SDK bind создаёт pipe и владеет read end и parent write TextIO. Drain готов
   до spawn. После observe_child parent write end закрывается ровно один раз;
   child stderr duplicate принадлежит SDK Process. Spawn failure закрывает оба
@@ -175,6 +176,11 @@ Primary failure и SDK unwind/cleanup сохраняются раздельно.
 generation и вызывает remove_reader до любого await/return/raise. Отложенный
 callback/continuation проверяет active generation непосредственно перед каждым
 FD read и без неё не делает os.read; одного remove_reader недостаточно.
+Restore original flags входит в тот же synchronous revoke до owner FD close.
+Повторный revoke и stale phase finally/callback/continuation после него не
+выполняют ни read, ни set_blocking/fcntl, ни другие операции над этим FD.
+Флаг restore-attempted фиксируется до syscall: uncertain restore не retry,
+а закрытый cleanup error. Нельзя отложить восстановление до async phase finally.
 Single-loop confinement исключает параллельно выполняющийся callback во время
 revoke. revoke_prompt повторяется первым действием outer finally: test owner
 может закрыть master/slave только после него, даже если последующий close timeout.
@@ -203,7 +209,7 @@ cleanup не completed: retained task/owned record и закрытый timeout �
 | AC-04 | SDK pipe writer closure и direct drain; process exit конкурирует с prompt, None не alive; success/exit same turn не reply |
 | AC-05 | Gated subprocess regression ниже; ни sleep, ни продления deadline для green |
 | AC-06 | Frozen failure до cleanup; primary + SDK unwind отдельно без raw chain; late stderr error/marker только post-run outcome, cleanup-only не выдумывает startup failure |
-| AC-07 | Success/failure/cancel/forced-close-timeout: synchronous revoke до outer FD close; queued stale callback после reuse не читает FD; cancel/join timeout честный |
+| AC-07 | Success/failure/cancel/forced-close-timeout: synchronous revoke+flags restore once до owner FD close; после reuse stale callback/phase finally не выполняют read/set_blocking/fcntl; uncertain restore не retry, join timeout честный |
 | AC-08 | Оба старых subprocess пути и все прежние assertions сохранены; targeted/quality и exact-HEAD review отдельно |
 
 Один fixed synthetic stand имеет два закрытых режима: early_exit и hold_no_prompt.
