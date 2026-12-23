@@ -35,8 +35,13 @@ Diagnostics не превращают неизвестное состояние 
 
 ```text
 StartupDiagnostics(transport: sdk | direct)
+diagnostics.bind_sdk_stderr() -> pipe-backed TextIO
+diagnostics.bind_direct_stderr(process.stderr) -> None
+diagnostics.observe_child(owned_child) -> retained ExitObserver
 await await_prompt(master_fd, phase, child_exit_observer, diagnostics,
                    initializing_task=None) -> private reply bytes
+diagnostics.revoke_prompt() -> None                 # synchronous, idempotent
+await diagnostics.close(sdk_unwind) -> CleanupSnapshot
 diagnostics.failure -> frozen FailureSnapshot | None
 diagnostics.cleanup -> frozen CleanupSnapshot | None
 ```
@@ -49,6 +54,21 @@ owned child: SDK handle из существующего handles seam либо as
 или незавершённый wait означают **exit_not_observed**, а не доказательство alive.
 SDK initializing task наблюдается без чтения/публикации raw exception.
 
+Все операции confined одному owner asyncio loop/thread. До registration FD
+настраивается nonblocking; callbacks синхронные, не await и не запускают threads.
+Владение задано явно:
+
+- Master/slave остаются у test owner. Helper только временно читает master;
+  phase фиксирует прежние file flags и восстанавливает их после revoke.
+- SDK bind создаёт pipe и владеет read end и parent write TextIO. Drain готов
+  до spawn. После observe_child parent write end закрывается ровно один раз;
+  child stderr duplicate принадлежит SDK Process. Spawn failure закрывает оба
+  helper ends. Не подменяется глобальный sys.stderr.
+- Direct bind заимствует StreamReader как единственный consumer; transport/FD
+  принадлежат asyncio Process. Helper не закрывает этот FD вручную.
+- observe_child владеет одним wait task, не самим child. close не посылает
+  сигналы; завершение child остаётся у прежнего SDK/direct owner.
+
 ## Закрытый failure snapshot
 
 Strict frozen dataclass; exact поля, coercion/missing/extra запрещены.
@@ -59,7 +79,7 @@ Strict frozen dataclass; exact поля, coercion/missing/extra запрещен
 | schema_version | exact int1 |
 | transport | sdk / direct |
 | phase | APP / WINDOW / CONFIRM |
-| code | deadline / child_exit / pty_eof / pty_io / prompt_limit / prompt_ansi / phase_guard / challenge_guard / stderr_limit / stderr_io / stderr_forbidden / initialize_early / cancelled / observer_error |
+| code | deadline / child_exit / pty_eof / pty_io / prompt_limit / prompt_ansi / phase_guard / challenge_guard / stderr_limit / stderr_io / stderr_decode / stderr_forbidden / initialize_early / cancelled / observer_error |
 | pty_bytes | exact int0…32769, min(observed,32769) |
 | stderr_bytes | exact int0…32769, min(observed,32769) |
 | stderr_eof | exact bool; true только после реального EOF |
@@ -97,6 +117,21 @@ SECRET/Traceback assertions сканируется весь поток, вклю
 остаточный matcher buffer не превышает8 bytes. Не только первый32768 prefix.
 Overflow/read failure дают закрытый failure, не silently truncated success.
 
+SDK сохраняет strict decode прежнего TextIO.read, без нового UTF-8 requires.
+Pipe-backed TextIO создаётся с default encoding и errors=strict, как прежний
+файл; effective encoding берётся из его .encoding, не угадывается по locale.
+Соответствующий incremental decoder проверяет весь поток и final decode на EOF.
+SDK SECRET/Traceback matcher работает с decoded text, direct matcher — с bytes;
+остаток каждого matcher не превышает8 элементов. Malformed/truncated данные
+дают stderr_decode без replacement/ignore и без raw UnicodeDecodeError context.
+Для текущего UTF-8 profile split multibyte должен проходить; default encoding
+не становится пользовательским ограничением. Direct bytes не декодируются.
+Retained decoder state ограничен32768 bytes, decoded chunks не накапливаются.
+При невозможности продолжить bounded decode фиксируется stderr_limit и
+incomplete validation; drain/discard продолжается, но успешный text guard
+не объявляется. No false pass для необработанного suffix. Тестируется также
+другая effective encoding через test-only TextIO seam, без изменения окружения.
+
 Prompt helper асинхронный: POSIX loop readiness и nonblocking reads, без нового
 to_thread reader. Одна phase владеет readiness registration. PTY chunk до4096,
 private prompt buffer до32768; за пределами остаётся только счётчик overflow.
@@ -110,21 +145,53 @@ Raw buffers очищаются перед публикацией failure. Callba
 Snapshot после этого неизменяем. Поздний stderr/exit/cleanup не переписывает его.
 Тест сохраняет исходную failure классификацию, даже если SDK cleanup тоже падает.
 Никакого child stderr passthrough в assertion message, файл или traceback.
+Это правило относится к уже наблюдённой startup failure. Если первый stderr
+error/forbidden marker наблюдён только при последующем drain во время cleanup,
+он является post-run validation outcome, а не выдуманным pre-cleanup snapshot.
+Прежние SECRET/Traceback guards проверяют полный поток; passed требует EOF,
+полной необходимой decode/scan validation и отсутствия запрещённых markers.
 
 CleanupSnapshot содержит ровно schema_version:int1, code:completed/error/timeout,
 prompt_reader_closed:bool, stderr_joined:bool, exit_observer_joined:bool,
-owned_fds_closed:bool. Это отдельные факты, не дополнение старого snapshot.
+owned_fds_closed:bool и sdk_unwind:not_applicable/completed/error/cancelled/timeout.
+Direct имеет sdk_unwind=not_applicable. Это отдельные факты, не дополнение
+старого snapshot. SDK exception/group не сериализуется: на границе unwind
+сохраняется только его закрытый outcome. При failed unwind code не completed.
+Дополнительное exact поле stderr_validation принимает
+passed/incomplete/limit/io_error/decode_error/forbidden. Post-run stderr failure
+делает cleanup code=error либо timeout; исходный failure остаётся неизменным.
+Completed требует все четыре cleanup booleans=true, sdk_unwind только
+not_applicable/completed и stderr_validation=passed. Это diagnostic resources,
+не утверждение о production refs/owners из прежнего counter receipt.
 Прежние cleanup/outcome assertions не заменяются этими booleans.
+
+Primary failure и SDK unwind/cleanup сохраняются раздельно. После unwind тест
+поднимает одну безопасную test-only ошибку с failure/cleanup snapshots и
+постоянным message; raise происходит вне raw except context, без exception chain.
+Если primary отсутствовал, cleanup failure не получает выдуманный startup code.
+
+**No-more-FD-reader не зависит от async cleanup budget.** На success, failure
+и cancellation каждой phase await_prompt в синхронном finally отзывает active
+generation и вызывает remove_reader до любого await/return/raise. Отложенный
+callback/continuation проверяет active generation непосредственно перед каждым
+FD read и без неё не делает os.read; одного remove_reader недостаточно.
+Single-loop confinement исключает параллельно выполняющийся callback во время
+revoke. revoke_prompt повторяется первым действием outer finally: test owner
+может закрыть master/slave только после него, даже если последующий close timeout.
+Таким образом queued callback не прочтёт заново выданный номер FD. Если remove
+даёт ошибку, irreversible generation guard всё равно запрещает новые чтения;
+ошибка остаётся закрытым cleanup error, а не silent completed.
 
 Diagnostic close использует один общий абсолютный срок2s внутри существующего
 outer test budget; он не продлевает prompt5s или прежние child wait assertions.
 SDK child закрывает SDK owner, direct child — существующий test owner.
-Drain остаётся активным, пока owner завершает child. Затем tasks отменяются/
-ожидаются, readiness callbacks снимаются и только после их quiescence
-закрываются принадлежащие helper descriptors. Новых reader threads нет.
-Нельзя закрыть FD при активном reader и затем выдать его переиспользованный
-номер другой операции. При deadline cleanup не объявляется completed: retained
-owned record и закрытый timeout сохраняют неопределённость без ложного success.
+Drain остаётся активным, пока owner завершает child. На diagnostic close его
+read registration тоже синхронно отзывается с generation guard; потом tasks
+cancel/join и закрываются собственные pipe ends. Direct StreamReader transport
+закрывает только Process owner. Новых reader threads нет. При deadline join
+cleanup не completed: retained task/owned record и закрытый timeout отражают
+неопределённость, но не сохраняют разрешение читать master/helper read FD.
+Асинхронный timeout не разрешает пропустить synchronous revoke или FD guard.
 
 ## AC и воспроизводимая проверка
 
@@ -132,11 +199,11 @@ owned record и закрытый timeout сохраняют неопределё
 | --- | --- |
 | AC-01 | Strict schema, safe repr/errors, fresh dictionaries; marker inputs не раскрываются |
 | AC-02 | Fake clock: fixed5s, equality expiry, post-read expiry, несколько chunks без reset; old phase/ANSI/challenge guards |
-| AC-03 | stderr limit/overflow, chunk-split SECRET/Traceback, EOF/error, zero raw files и bounded matcher |
+| AC-03 | stderr limit/overflow, full-stream chunk-split markers/EOF/error; SDK effective strict encoding, UTF-8 split-valid/malformed/truncated и иной encoding; direct malformed bytes сохраняют прежнюю семантику |
 | AC-04 | SDK pipe writer closure и direct drain; process exit конкурирует с prompt, None не alive; success/exit same turn не reply |
 | AC-05 | Gated subprocess regression ниже; ни sleep, ни продления deadline для green |
-| AC-06 | Frozen failure до cleanup; поздний exit/stderr/cleanup error остаются отдельным report |
-| AC-07 | Cancellation/readiness/FD reuse gates: tasks joined и callbacks сняты до FD close; cleanup deadline честный |
+| AC-06 | Frozen failure до cleanup; primary + SDK unwind отдельно без raw chain; late stderr error/marker только post-run outcome, cleanup-only не выдумывает startup failure |
+| AC-07 | Success/failure/cancel/forced-close-timeout: synchronous revoke до outer FD close; queued stale callback после reuse не читает FD; cancel/join timeout честный |
 | AC-08 | Оба старых subprocess пути и все прежние assertions сохранены; targeted/quality и exact-HEAD review отдельно |
 
 Один fixed synthetic stand имеет два закрытых режима: early_exit и hold_no_prompt.
@@ -149,5 +216,7 @@ Early exit даёт exit_observed/known code; hold failure — exit_not_observed
 child; результат cleanup не меняет исходный failure. Реальный SDK/direct
 regression и fake-clock tests не зависят от scheduler sleeps.
 
-Порядок: этот spec commit → root+independent acceptance → отдельное разрешение
-RED/implementation. Этот документ не разрешает код или объявление #46 solved.
+Порядок: spec commit → root+independent acceptance → координационная команда
+главного агента на RED/implementation в уже разрешённом пользователем цикле.
+Новое подтверждение пользователя для offline кода/тестов не требуется.
+Этот документ не разрешает реализацию до команды root и не объявляет #46 solved.
