@@ -109,7 +109,7 @@ class Stand:
             await self.read_hook()
         return TextReading(self.info, self.text)
 
-    async def write(self, identity: TextIdentity, desired_text: str) -> object:
+    async def write(self, identity: TextIdentity, desired_text: str) -> bool:
         self.writes += 1
         self.entered.set()
         if self.write_gate:
@@ -120,7 +120,7 @@ class Stand:
             raise self.ack
         if self.ack is True and self.apply_effect:
             self.text = desired_text
-        return self.ack
+        return cast("bool", self.ack)
 
     async def request(self, request: ApprovalRequest) -> TextGrant | None:
         self.approvals += 1

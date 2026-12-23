@@ -159,7 +159,7 @@ class TextReader(Protocol):
 class TextWriter(Protocol):
     """Begin one write at entry; False guarantees no application."""
 
-    async def write(self, identity: TextIdentity, desired_text: str) -> object:
+    async def write(self, identity: TextIdentity, desired_text: str) -> bool:
         """ACK is not proof; do not hide an unguarded dispatch queue."""
         ...
 
