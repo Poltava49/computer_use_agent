@@ -19,6 +19,13 @@ from computer_use_agent.application_launch_contracts import (
     LaunchRequest,
     LaunchResult,
 )
+from computer_use_agent.native_dispatch import (
+    AppReady,
+    AppSubject,
+    DispatchDenied,
+    DispatchPermit,
+    LoopOnlyProfile,
+)
 
 MARKER = "private-marker"
 FINAL_READ = 2
@@ -67,7 +74,14 @@ class Launcher:
         self.release: asyncio.Event | None = None
         self.lose_callback = False
 
-    async def launch(self, asset: AssetIdentity) -> LaunchAccepted:
+    async def launch(
+        self, subject: AppSubject, permit: DispatchPermit
+    ) -> LaunchAccepted | DispatchDenied:
+        claimed = await permit.claim(
+            AppReady(permit.ticket, ApplicationReading(subject.asset, None))
+        )
+        if type(claimed) is DispatchDenied:
+            return claimed
         self.count += 1
         self.entered.set()
         if self.release:
@@ -99,6 +113,7 @@ async def main() -> None:
         launcher,
         policy=control,
         clock=control,
+        dispatch_profile=LoopOnlyProfile(),
     )
     reasons = []
     reasons.append((await session.launch(request(session), asyncio.Event())).reason)

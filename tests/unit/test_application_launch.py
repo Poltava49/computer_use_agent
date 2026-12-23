@@ -2,6 +2,7 @@
 
 import asyncio
 import threading
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
@@ -22,6 +23,16 @@ from computer_use_agent.application_launch_contracts import (
     LaunchOffer,
     LaunchRequest,
     LaunchResult,
+)
+from computer_use_agent.native_dispatch import (
+    AppReady,
+    AppSubject,
+    DispatchDenied,
+    DispatchGrant,
+    DispatchPermit,
+    LoopOnlyProfile,
+    StopReceipt,
+    StopUnavailable,
 )
 
 if TYPE_CHECKING:
@@ -88,7 +99,14 @@ class Launcher:
         self.release: asyncio.Event | None = None
         self.error: Exception | None = None
 
-    async def launch(self, asset: AssetIdentity) -> LaunchAccepted | LaunchRejected:
+    async def launch(
+        self, subject: AppSubject, permit: DispatchPermit
+    ) -> LaunchAccepted | LaunchRejected | DispatchDenied:
+        claimed = await permit.claim(
+            AppReady(permit.ticket, ApplicationReading(subject.asset, None))
+        )
+        if type(claimed) is DispatchDenied:
+            return claimed
         self.calls += 1
         self.entered.set()
         if self.release:
@@ -124,6 +142,7 @@ def rig() -> Rig:
         launcher,
         policy=control,
         clock=control,
+        dispatch_profile=LoopOnlyProfile(),
     )
     return Rig(asset, instance, control, reader, verifier, launcher, session)
 
@@ -774,3 +793,256 @@ def test_admission_time_is_part_of_request_budget(
             await task
 
     run_case(exercise())
+
+
+def test_queued_claim_is_sealed_before_unclaimed_ack_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        r = rig()
+        late: list[asyncio.Task[object]] = []
+
+        async def unclaimed_ack(
+            subject: AppSubject, permit: DispatchPermit
+        ) -> LaunchAccepted:
+            late.append(
+                cast(
+                    "asyncio.Task[object]",
+                    asyncio.create_task(
+                        permit.claim(
+                            AppReady(
+                                permit.ticket, ApplicationReading(subject.asset, None)
+                            )
+                        )
+                    ),
+                )
+            )
+            return LaunchAccepted(r.instance)
+
+        monkeypatch.setattr(r.launcher, "launch", unclaimed_ack)
+        result = await r.session.launch(request(r.session), asyncio.Event())
+        await r.session.drain()
+        assert (result.reason, result.effect) == ("unsupported", "not_sent")
+        assert type(await late[0]) is DispatchDenied
+        assert r.launcher.calls == r.verifier.calls == 0
+
+    run_case(case())
+
+
+def test_unavailable_seal_never_proves_not_sent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        r = rig()
+
+        async def no_claim(
+            subject: AppSubject, permit: DispatchPermit
+        ) -> LaunchAccepted:
+            return LaunchAccepted(r.instance)
+
+        monkeypatch.setattr(r.launcher, "launch", no_claim)
+        monkeypatch.setattr(
+            DispatchPermit, "stop_unclaimed", lambda *_args: StopUnavailable()
+        )
+        result = await r.session.launch(request(r.session), asyncio.Event())
+        await r.session.drain()
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        assert failure(r.session.prepare()).reason == "pending_review"
+        assert r.launcher.calls == 0
+
+    run_case(case())
+
+
+def test_forged_stop_receipt_cannot_prove_no_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        r = rig()
+        late: list[asyncio.Task[object]] = []
+
+        async def unclaimed_ack(
+            subject: AppSubject, permit: DispatchPermit
+        ) -> LaunchAccepted:
+            late.append(
+                cast(
+                    "asyncio.Task[object]",
+                    asyncio.create_task(
+                        permit.claim(
+                            AppReady(
+                                permit.ticket, ApplicationReading(subject.asset, None)
+                            )
+                        )
+                    ),
+                )
+            )
+            return LaunchAccepted(r.instance)
+
+        monkeypatch.setattr(r.launcher, "launch", unclaimed_ack)
+        monkeypatch.setattr(
+            DispatchPermit,
+            "stop_unclaimed",
+            lambda self, _reason: StopReceipt(self, "STOPPED"),
+        )
+        result = await r.session.launch(request(r.session), asyncio.Event())
+        await r.session.drain()
+        await late[0]
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        assert failure(r.session.prepare()).reason == "pending_review"
+
+    run_case(case())
+
+
+@pytest.mark.parametrize("action", ["stop", "revoke"])
+def test_explicit_owner_stop_after_claim_prevents_launch_success(
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    async def case() -> None:
+        r = rig()
+
+        async def stopped_ack(
+            subject: AppSubject, permit: DispatchPermit
+        ) -> LaunchAccepted:
+            assert (
+                type(
+                    await permit.claim(
+                        AppReady(permit.ticket, ApplicationReading(subject.asset, None))
+                    )
+                )
+                is DispatchGrant
+            )
+            handle = r.session.owner_control.current_request()
+            assert handle is not None
+            if action == "revoke":
+                handle.revoke()
+            else:
+                handle.stop("denied")
+            return LaunchAccepted(r.instance)
+
+        monkeypatch.setattr(r.launcher, "launch", stopped_ack)
+        result = await r.session.launch(request(r.session), asyncio.Event())
+        assert (result.reason, result.effect, result.verified) == (
+            "mismatch",
+            "unknown",
+            False,
+        )
+        assert failure(r.session.prepare()).reason == "pending_review"
+        await r.session.drain()
+
+    run_case(case())
+
+
+def test_old_owner_handle_cannot_stop_new_request_or_rewrite_history() -> None:
+    async def case() -> None:
+        r = rig()
+        first = await r.session.launch(request(r.session), asyncio.Event())
+        assert first.verified
+        old_handle = r.session.owner_control.current_request()
+        assert old_handle is not None
+        r.launcher.entered.clear()
+        r.launcher.release = asyncio.Event()
+        task = asyncio.create_task(
+            r.session.launch(request(r.session), asyncio.Event())
+        )
+        await r.launcher.entered.wait()
+        new_handle = r.session.owner_control.current_request()
+        assert new_handle is not None
+        assert new_handle is not old_handle
+        old_handle.stop("denied")
+        old_handle.revoke()
+        r.launcher.release.set()
+        second = await task
+        await r.session.drain()
+        assert second.verified
+        assert first.reason == second.reason == "launch_confirmed"
+        assert r.launcher.calls == FINAL_READ
+
+    run_case(case())
+
+
+@pytest.mark.parametrize("source", ["policy", "clock"])
+@pytest.mark.parametrize("action", ["stop", "revoke", "cancel"])
+def test_reentrant_source_callback_cannot_outlive_final_owner_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    action: str,
+) -> None:
+    async def case() -> None:
+        r = rig()
+        ready, checks = False, 0
+
+        async def verified() -> None:
+            nonlocal ready
+            ready = True
+
+        def withdraw() -> None:
+            nonlocal checks
+            if ready:
+                checks += 1
+                if checks == FINAL_READ:
+                    handle = r.session.owner_control.current_request()
+                    assert handle is not None
+                    if action == "revoke":
+                        handle.revoke()
+                    else:
+                        handle.stop("cancelled" if action == "cancel" else "denied")
+
+        def policy() -> bool:
+            withdraw()
+            return True
+
+        def clock(_control: Control) -> float:
+            withdraw()
+            return r.control.now
+
+        r.verifier.hook = verified
+        if source == "policy":
+            monkeypatch.setattr(r.control, "allowed", policy)
+        else:
+            monkeypatch.setattr(Control, "__call__", clock)
+        result = await r.session.launch(request(r.session), asyncio.Event())
+        await r.session.drain()
+        assert checks == FINAL_READ
+        assert result.reason == ("cancelled" if action == "cancel" else "mismatch")
+        assert result.effect == "unknown"
+        assert not result.verified
+
+    run_case(case())
+
+
+def test_task_cancel_in_final_callback_is_latched_before_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        r = rig()
+        ready, checks = False, 0
+        results: list[LaunchResult] = []
+
+        async def verified() -> None:
+            nonlocal ready
+            ready = True
+
+        def policy() -> bool:
+            nonlocal checks
+            if ready:
+                checks += 1
+                if checks == FINAL_READ:
+                    task = asyncio.current_task()
+                    assert task is not None
+                    task.cancel()
+            return True
+
+        async def invoke() -> None:
+            results.append(await r.session.launch(request(r.session), asyncio.Event()))
+
+        monkeypatch.setattr(r.control, "allowed", policy)
+        r.verifier.hook = verified
+        task = asyncio.create_task(invoke())
+        with suppress(asyncio.CancelledError):
+            await task
+        await r.session.drain()
+        assert len(results) == 1
+        assert (results[0].reason, results[0].effect) == ("cancelled", "unknown")
+        assert failure(r.session.prepare()).reason == "pending_review"
+
+    run_case(case())

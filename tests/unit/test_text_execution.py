@@ -4,12 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import traceback
+from contextlib import suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING, cast
+from uuid import uuid4
 
 import pytest
 
 from computer_use_agent import Status
+from computer_use_agent.native_dispatch import (
+    DispatchDenied,
+    DispatchGrant,
+    DispatchPermit,
+    LoopOnlyProfile,
+    StopUnavailable,
+    TextReady,
+    TextSubject,
+)
 from computer_use_agent.text_contracts import (
     TextActionResult,
     TextApplyRequest,
@@ -33,6 +44,7 @@ BASELINE_LIMIT = 65536
 MACHINE_END = 11
 HUMAN_LIMIT = 300
 PLAN_TTL_MS = 10000
+POSTVERIFY_GUARDS = 2
 
 
 def run(coroutine: Coroutine[object, object, None]) -> None:
@@ -93,6 +105,7 @@ class Stand:
             approval=self,
             policy=self,
             clock=self.clock,
+            dispatch_profile=LoopOnlyProfile(),
         )
 
     def allowed(self) -> bool:
@@ -109,7 +122,15 @@ class Stand:
             await self.read_hook()
         return TextReading(self.info, self.text)
 
-    async def write(self, identity: TextIdentity, desired_text: str) -> bool:
+    async def write(
+        self, subject: TextSubject, permit: DispatchPermit
+    ) -> bool | DispatchDenied:
+        claimed = await permit.claim(
+            TextReady(permit.ticket, self.info, TextReading(self.info, self.text))
+        )
+        if type(claimed) is DispatchDenied:
+            return claimed
+        desired_text = subject.desired
         self.writes += 1
         self.entered.set()
         if self.write_gate:
@@ -1017,3 +1038,196 @@ def test_consumed_cancellation_beats_timeout_exception_after_event_clear(
         assert stand.writes == (1 if phase == "post_dispatch" else 0)
 
     run(scenario())
+
+
+def test_claimed_exception_preserves_pending_until_independent_observation() -> None:
+    async def case() -> None:
+        stand = Stand()
+        plan = await stand.plan()
+        stand.ack = EOFError("private-marker")
+        result = await stand.session.apply(plan, asyncio.Event())
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        await stand.session.drain()
+        prepared = await stand.session.prepare(
+            TextProposal(str(uuid4()), str(uuid4()), "next"),
+            asyncio.Event(),
+        )
+        assert isinstance(prepared, TextActionResult)
+        assert prepared.reason == "pending_review"
+        assert stand.writes == 1
+        observed = await stand.session.observe(asyncio.Event())
+        assert isinstance(observed, TextObservation)
+        assert stand.writes == 1
+
+    run(case())
+
+
+def test_unavailable_text_seal_preserves_unknown_pending(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        stand = Stand()
+        plan = await stand.plan()
+
+        async def no_claim(subject: TextSubject, permit: DispatchPermit) -> bool:
+            return True
+
+        monkeypatch.setattr(stand, "write", no_claim)
+        monkeypatch.setattr(
+            DispatchPermit, "stop_unclaimed", lambda *_args: StopUnavailable()
+        )
+        result = await stand.session.apply(plan, asyncio.Event())
+        await stand.session.drain()
+        assert (result.reason, result.effect) == ("mismatch", "unknown")
+        prepared = await stand.session.prepare(
+            TextProposal(str(uuid4()), str(uuid4()), "next"), asyncio.Event()
+        )
+        assert isinstance(prepared, TextActionResult)
+        assert prepared.reason == "pending_review"
+        assert stand.writes == 0
+
+    run(case())
+
+
+@pytest.mark.parametrize("action", ["stop", "revoke"])
+def test_explicit_owner_stop_after_claim_prevents_text_success(
+    monkeypatch: pytest.MonkeyPatch,
+    action: str,
+) -> None:
+    async def case() -> None:
+        stand = Stand()
+        plan = await stand.plan()
+
+        async def stopped_ack(subject: TextSubject, permit: DispatchPermit) -> bool:
+            assert (
+                type(
+                    await permit.claim(
+                        TextReady(
+                            permit.ticket,
+                            stand.info,
+                            TextReading(stand.info, stand.text),
+                        )
+                    )
+                )
+                is DispatchGrant
+            )
+            handle = stand.session.owner_control.current_request()
+            assert handle is not None
+            if action == "revoke":
+                handle.revoke()
+            else:
+                handle.stop("denied")
+            stand.writes += 1
+            stand.text = subject.desired
+            return True
+
+        monkeypatch.setattr(stand, "write", stopped_ack)
+        result = await stand.session.apply(plan, asyncio.Event())
+        assert (result.reason, result.effect, result.verified) == (
+            "mismatch",
+            "unknown",
+            False,
+        )
+        await stand.session.drain()
+
+    run(case())
+
+
+def _withdraw_text_owner(stand: Stand, action: str) -> None:
+    handle = stand.session.owner_control.current_request()
+    assert handle is not None
+    if action == "revoke":
+        handle.revoke()
+    else:
+        handle.stop("cancelled" if action == "cancel" else "denied")
+
+
+@pytest.mark.parametrize("source", ["policy", "approval", "clock"])
+@pytest.mark.parametrize("action", ["stop", "revoke", "cancel"])
+def test_reentrant_text_source_callback_cannot_outlive_terminal_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    action: str,
+) -> None:
+    async def case() -> None:
+        stand = Stand()
+        plan = await stand.plan()
+        ready, checks = False, 0
+
+        async def verified() -> None:
+            nonlocal ready
+            ready = True
+
+        def withdraw() -> None:
+            nonlocal checks
+            if ready:
+                checks += 1
+                if checks == POSTVERIFY_GUARDS:
+                    _withdraw_text_owner(stand, action)
+
+        def policy() -> bool:
+            withdraw()
+            return True
+
+        def approval(_grant: TextGrant) -> bool:
+            withdraw()
+            return True
+
+        def clock(_clock: Clock) -> float:
+            withdraw()
+            return stand.clock.now
+
+        stand.verify_hook = verified
+        hooks: dict[str, tuple[object, str, object]] = {
+            "policy": (stand, "allowed", policy),
+            "approval": (stand, "valid", approval),
+            "clock": (Clock, "__call__", clock),
+        }
+        target, name, callback = hooks[source]
+        monkeypatch.setattr(target, name, callback)
+        result = await stand.session.apply(plan, asyncio.Event())
+        await stand.session.drain()
+        assert checks == POSTVERIFY_GUARDS
+        assert result.reason == ("cancelled" if action == "cancel" else "mismatch")
+        assert result.effect == "unknown"
+        assert not result.verified
+
+    run(case())
+
+
+def test_text_task_cancel_in_final_callback_is_latched_before_terminal(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def case() -> None:
+        stand = Stand()
+        plan = await stand.plan()
+        ready, checks = False, 0
+        results: list[TextActionResult] = []
+
+        async def verified() -> None:
+            nonlocal ready
+            ready = True
+
+        def approval(_grant: TextGrant) -> bool:
+            nonlocal checks
+            if ready:
+                checks += 1
+                if checks == POSTVERIFY_GUARDS:
+                    task = asyncio.current_task()
+                    assert task is not None
+                    task.cancel()
+            return True
+
+        async def invoke() -> None:
+            results.append(await stand.session.apply(plan, asyncio.Event()))
+
+        monkeypatch.setattr(stand, "valid", approval)
+        stand.verify_hook = verified
+        task = asyncio.create_task(invoke())
+        with suppress(asyncio.CancelledError):
+            await task
+        await stand.session.drain()
+        assert len(results) == 1
+        assert (results[0].reason, results[0].effect) == ("cancelled", "unknown")
+
+    run(case())

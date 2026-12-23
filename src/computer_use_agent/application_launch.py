@@ -13,6 +13,18 @@ from computer_use_agent.application_launch_contracts import (
     LaunchRequest,
     LaunchResult,
 )
+from computer_use_agent.native_dispatch import (
+    AppAuthoritySource,
+    AppSubject,
+    DispatchDenied,
+    DispatchPermit,
+    LoopOnlyProfile,
+    LoopOwnedAuthority,
+    NativeProfile,
+    OwnerControl,
+    StopReceipt,
+    StopSource,
+)
 
 _TTL = 10.0
 _BUDGET = 5.0
@@ -148,7 +160,9 @@ class InstanceVerifier(Protocol):
 class ApplicationLauncher(Protocol):
     """Attempt once after revalidating retained identity at OS dispatch."""
 
-    async def launch(self, asset: AssetIdentity) -> LaunchAccepted | LaunchRejected:
+    async def launch(
+        self, subject: AppSubject, permit: DispatchPermit
+    ) -> LaunchAccepted | LaunchRejected | DispatchDenied:
         """Return an advisory hint or guaranteed rejection, never verification."""
         ...
 
@@ -174,7 +188,15 @@ class _Operation(_Private):
     expires: float
     deadline: float
     cancelled: asyncio.Event
-    possible_dispatch: bool = False
+    uncertain: bool = False
+    permit: DispatchPermit | None = None
+    stop: StopSource | None = None
+
+    @property
+    def possible_dispatch(self) -> bool:
+        """Use the committed ledger, never adapter entry, as dispatch truth."""
+        return self.uncertain or (self.permit is not None and self.permit.claimed)
+
     stop_reason: str | None = None
     hint: InstanceIdentity | None = None
     terminal: LaunchResult | None = None
@@ -217,6 +239,7 @@ class LaunchSession(_Private):
         *,
         policy: LaunchPolicy,
         clock: LaunchClock,
+        dispatch_profile: LoopOnlyProfile | NativeProfile,
     ) -> None:
         """Bind trusted opaque selection and separate read/write ports."""
         if type(selection) is not SelectedApplication:
@@ -224,11 +247,44 @@ class LaunchSession(_Private):
         self._asset = selection.asset
         self._reader, self._verifier, self._launcher = reader, verifier, launcher
         self._policy, self._clock = policy, clock
+        self._dispatch_profile = dispatch_profile
+        self._dispatch_authority: LoopOwnedAuthority | None = None
         self._offer: tuple[str, float] | None = None
         self._active: _Operation | None = None
         self._pending: _Operation | None = None
         self._serving = False
         self._workers: set[asyncio.Task[LaunchResult]] = set()
+
+    @property
+    def owner_control(self) -> OwnerControl:
+        """Expose an explicit trusted owner handle after an accepted request."""
+        if self._dispatch_authority is None:
+            raise ValueError(_ERROR)
+        return self._dispatch_authority.owner
+
+    @staticmethod
+    def _seal(operation: _Operation, reason: str) -> None:
+        if operation.stop is not None and reason == "cancelled":
+            operation.stop.cancel()
+        if operation.permit is not None:
+            safe = (
+                reason
+                if reason
+                in {
+                    "cancelled",
+                    "denied",
+                    "budget",
+                    "stale",
+                    "target_changed",
+                    "unsupported",
+                }
+                else "unsupported"
+            )
+            receipt = operation.permit.stop_unclaimed(safe)
+            if type(
+                receipt
+            ) is not StopReceipt or not operation.permit.authenticates_stop(receipt):
+                operation.uncertain = True
 
     def _allowed(self) -> bool:
         try:
@@ -260,17 +316,45 @@ class LaunchSession(_Private):
         return LaunchOffer(launch_id, 10000)
 
     def _guard(self, operation: _Operation) -> str | None:
-        if operation.cancelled.is_set() or operation.stop_reason == "cancelled":
+        local = self._local_guard(operation)
+        if local is not None:
+            return local
+        try:
+            source = self._source_guard(operation)
+        except Exception:  # noqa: BLE001
+            source = "mismatch" if operation.possible_dispatch else "unsupported"
+        # Foreign callbacks may re-enter owner controls or request task cancel.
+        # Nothing foreign runs after this authoritative owner-loop snapshot.
+        return self._local_guard(operation) or source
+
+    @staticmethod
+    def _local_guard(operation: _Operation) -> str | None:
+        if (
+            operation.cancelled.is_set()
+            or operation.stop_reason == "cancelled"
+            or (operation.stop is not None and operation.stop.cancelled())
+        ):
             return "cancelled"
-        if operation.stop_reason is not None:
-            return operation.stop_reason
+        return operation.stop_reason or LaunchSession._owner_guard(operation)
+
+    def _source_guard(self, operation: _Operation) -> str | None:
         if not self._allowed():
             return "mismatch" if operation.possible_dispatch else "denied"
-        if self._clock() >= operation.deadline:
+        now = self._clock()
+        if now >= operation.deadline:
             return "timeout" if operation.possible_dispatch else "budget"
-        if not operation.possible_dispatch and self._clock() >= operation.expires:
+        if not operation.possible_dispatch and now >= operation.expires:
             return "stale"
         return None
+
+    @staticmethod
+    def _owner_guard(operation: _Operation) -> str | None:
+        reason = (
+            operation.permit.owner_stop_reason if operation.permit is not None else None
+        )
+        if reason is None or reason == "cancelled" or not operation.possible_dispatch:
+            return reason
+        return "timeout" if reason in {"budget", "stale"} else "mismatch"
 
     def _guarded(self, operation: _Operation) -> LaunchResult | None:
         reason = self._guard(operation)
@@ -313,8 +397,24 @@ class LaunchSession(_Private):
 
     async def _run(self, operation: _Operation) -> LaunchResult:
         try:
+            result = await self._run_guarded(operation)
+            if result.effect == "not_sent":
+                self._seal(operation, result.reason)
+                if operation.possible_dispatch:
+                    return _result(
+                        "cancelled" if result.reason == "cancelled" else "mismatch",
+                        sent=True,
+                    )
+            return result
+        finally:
+            if operation.stop is not None:
+                await operation.stop.close()
+
+    async def _run_guarded(self, operation: _Operation) -> LaunchResult:
+        try:
             return await self._execute(operation)
         except asyncio.CancelledError:
+            self._seal(operation, "cancelled")
             operation.stop_reason = "cancelled"
             return _result("cancelled", sent=operation.possible_dispatch)
         # Adapter exceptions are untrusted; map them to finite, safe outcomes.
@@ -360,8 +460,27 @@ class LaunchSession(_Private):
             return reading
         if reading.instance is not None:
             return _result("target_changed")
-        operation.possible_dispatch = True
-        acknowledgement = await self._launcher.launch(self._asset)
+        permit = operation.permit
+        if permit is None or type(permit.subject) is not AppSubject:
+            raise ValueError(_ERROR)
+        acknowledgement = await self._launcher.launch(permit.subject, permit)
+        if type(acknowledgement) is DispatchDenied and permit.accepts_denial(
+            acknowledgement
+        ):
+            guarded = self._guarded(operation)
+            return guarded or _result(acknowledgement.reason)
+        if not permit.claimed:
+            self._seal(operation, "unsupported")
+            if operation.possible_dispatch:
+                return _result("mismatch")
+            return self._guarded(operation) or _result("unsupported")
+        return await self._acknowledged(operation, acknowledgement)
+
+    async def _acknowledged(
+        self,
+        operation: _Operation,
+        acknowledgement: LaunchAccepted | LaunchRejected | DispatchDenied,
+    ) -> LaunchResult:
         if type(acknowledgement) is LaunchAccepted:
             operation.hint = acknowledgement.instance_hint
         guarded = self._guarded(operation)
@@ -431,6 +550,7 @@ class LaunchSession(_Private):
                 guarded = self._guarded(operation)
                 return guarded or worker.result()
         except asyncio.CancelledError:
+            self._seal(operation, "cancelled")
             return _result("cancelled", sent=operation.possible_dispatch)
         except TimeoutError:
             reason = (
@@ -438,6 +558,7 @@ class LaunchSession(_Private):
                 if operation.cancelled.is_set()
                 else ("timeout" if operation.possible_dispatch else "budget")
             )
+            self._seal(operation, reason)
             return _result(reason, sent=operation.possible_dispatch)
         finally:
             cancel_waiter.cancel()
@@ -453,6 +574,20 @@ class LaunchSession(_Private):
         if isinstance(admission, LaunchResult):
             return admission
         operation = admission
+        authority = LoopOwnedAuthority(
+            AppAuthoritySource(asyncio.get_running_loop(), self._policy, self._clock),
+            self._dispatch_profile,
+        )
+        self._dispatch_authority = authority
+        subject = AppSubject(self._asset, object())
+        operation.stop = StopSource(cancelled)
+        operation.permit = authority.owner.mint_permit(
+            subject,
+            authority.owner.mint_app_lease(subject),
+            operation.deadline,
+            operation.expires,
+            operation.stop,
+        )
         self._serving = True
         self._active = operation
         worker = asyncio.create_task(self._run(operation))
@@ -461,9 +596,19 @@ class LaunchSession(_Private):
         worker.add_done_callback(self._worker_done)
         try:
             result = await self._wait(operation, worker)
-            # This synchronous commit is the terminal cancellation boundary.
-            if cancelled.is_set() or operation.stop_reason == "cancelled":
-                result = _result("cancelled", sent=operation.possible_dispatch)
+            # No source callbacks run between this owner snapshot and commit.
+            local = self._local_guard(operation)
+            if local is not None:
+                result = _result(local, sent=operation.possible_dispatch)
+            self._seal(operation, result.reason)
+            local = self._local_guard(operation)
+            if local is not None:
+                result = _result(local, sent=operation.possible_dispatch)
+            if operation.uncertain and result.effect == "not_sent":
+                result = _result(
+                    "cancelled" if result.reason == "cancelled" else "mismatch",
+                    sent=True,
+                )
             operation.terminal = result
             if not worker.done():
                 operation.stop_reason = result.reason
@@ -515,6 +660,11 @@ class LaunchSession(_Private):
         """Retain every worker through owner cancellation without changing results."""
         cancelled = False
         while self._workers:
+            for task in tuple(self._workers):
+                if task.done():
+                    self._worker_done(task)
+            if not self._workers:
+                break
             waiting = asyncio.gather(*self._workers, return_exceptions=True)
             while not waiting.done():
                 try:
