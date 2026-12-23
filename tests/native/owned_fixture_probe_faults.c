@@ -3,7 +3,62 @@
 #include "owned_fixture_probe.c"
 #include "owned_fixture_probe_fake.h"
 
+/* Compile-only seam for the exact shim logic; no host signal call is linked
+ * into this path. Function-like macros preserve struct sigaction's type name. */
+static int shim_mode, shim_calls;
+static struct sigaction shim_action;
+static int shim_fake_empty(sigset_t *mask) {
+    memset(mask, 0, sizeof *mask);
+    return shim_mode == 9 ? -1 : 0;
+}
+static int shim_fake_member(const sigset_t *mask, int sig) {
+    (void)mask;
+    if (shim_mode == 8) return -1;
+    return shim_mode == 4 && sig == SIGUSR1;
+}
+static int shim_fake_action(int sig, const struct sigaction *action,
+                            struct sigaction *observed) {
+    assert(sig == SIGCHLD);
+    ++shim_calls;
+    if (action) {
+        assert(!observed && action->sa_handler == SIG_DFL && action->sa_flags == 0);
+        shim_action = *action;
+        return shim_mode == 1 ? -1 : 0;
+    }
+    assert(observed);
+    if (shim_mode == 2) return -1;
+    *observed = shim_action;
+    if (shim_mode == 3) observed->sa_handler = SIG_IGN;
+    if (shim_mode == 5) observed->sa_flags = SA_NOCLDWAIT;
+    if (shim_mode == 6) observed->sa_flags = SA_SIGINFO;
+    if (shim_mode == 7) observed->sa_flags = SA_RESTART;
+    return 0;
+}
+#pragma push_macro("sigemptyset")
+#pragma push_macro("sigismember")
+#undef sigemptyset
+#undef sigismember
+#define sigaction(...) shim_fake_action(__VA_ARGS__)
+#define sigemptyset(...) shim_fake_empty(__VA_ARGS__)
+#define sigismember(...) shim_fake_member(__VA_ARGS__)
+#include "owned_fixture_sigchld.c"
+#undef sigaction
+#undef sigemptyset
+#undef sigismember
+#pragma pop_macro("sigismember")
+#pragma pop_macro("sigemptyset")
+
 int main(void) {
+    __typeof__(&sigaction) checked_sigaction = shim_fake_action;
+    __typeof__(&sigemptyset) checked_empty = shim_fake_empty;
+    __typeof__(&sigismember) checked_member = shim_fake_member;
+    (void)checked_sigaction; (void)checked_empty; (void)checked_member;
+    shim_mode = shim_calls = 0;
+    assert(cua_probe_reset_sigchld() == 0 && shim_calls == 2);
+    for (shim_mode = 1; shim_mode <= 9; ++shim_mode) {
+        shim_calls = 0;
+        assert(cua_probe_reset_sigchld() == 1);
+    }
     reset_fakes();
     CuaAPI api = fake_api();
     Result r = {.resources_closed = 1};
