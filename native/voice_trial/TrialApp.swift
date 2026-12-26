@@ -396,7 +396,8 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.status.stringValue = "Проверьте оба текста и подтвердите замену."
                 self.draftTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
                     Task { @MainActor [weak self] in
-                        guard let self, self.draftSession === session else { return }
+                        guard let self, self.draftProposal?.token == token,
+                              self.launch.generation == generation else { return }
                         self.finish("Время подтверждения истекло. Черновик не изменён.")
                     }
                 }
