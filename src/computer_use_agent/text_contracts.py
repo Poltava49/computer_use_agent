@@ -4,15 +4,14 @@
 
 from dataclasses import dataclass, field
 from typing import Never
-from uuid import RFC_4122, UUID
 
 from computer_use_agent import Status
+from computer_use_agent._identifiers import is_canonical_uuid4
 
 _NAMES = ("status", "verified", "effect", "reason")
 _MAX_SCALARS = 4096
 _MAX_BYTES = 16384
 _TTL_MS = 10000
-_UUID_VERSION = 4
 _OUTCOMES = frozenset(
     {
         (Status.COMPLETED, True, "applied", "confirmed"),
@@ -59,17 +58,7 @@ def _arguments(
 
 
 def _identifier(value: object) -> str:
-    if type(value) is not str:
-        _invalid()
-    try:
-        parsed = UUID(value)
-    except ValueError:
-        _invalid()
-    if (
-        parsed.version != _UUID_VERSION
-        or parsed.variant != RFC_4122
-        or str(parsed) != value
-    ):
+    if not is_canonical_uuid4(value):
         _invalid()
     return value
 

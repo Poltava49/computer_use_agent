@@ -3,11 +3,10 @@
 """Closed data contracts for desktop observations and verified outcomes."""
 
 from dataclasses import dataclass
-from uuid import RFC_4122, UUID
 
 from computer_use_agent import Status
+from computer_use_agent._identifiers import is_canonical_uuid4
 
-_UUID_VERSION = 4
 _ERROR = "Invalid contract"
 
 
@@ -15,21 +14,6 @@ def _fields(value: object, names: set[str]) -> dict[str, object]:
     if not isinstance(value, dict) or set(value) != names:
         raise ValueError(_ERROR)
     return {name: value[name] for name in names}
-
-
-def _identifier(value: str) -> None:
-    if type(value) is not str:
-        raise ValueError(_ERROR)
-    try:
-        parsed = UUID(value)
-    except ValueError:
-        raise ValueError(_ERROR) from None
-    if (
-        parsed.version != _UUID_VERSION
-        or parsed.variant != RFC_4122
-        or str(parsed) != value
-    ):
-        raise ValueError(_ERROR)
 
 
 @dataclass(frozen=True)
@@ -57,8 +41,10 @@ class SetCheckedRequest:
 
     def __post_init__(self) -> None:
         """Validate direct construction as strictly as deserialization."""
-        _identifier(self.snapshot_id)
-        _identifier(self.element_id)
+        if not is_canonical_uuid4(self.snapshot_id) or not is_canonical_uuid4(
+            self.element_id
+        ):
+            raise ValueError(_ERROR)
         if type(self.desired) is not bool:
             raise ValueError(_ERROR)
 
