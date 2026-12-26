@@ -1,6 +1,7 @@
 // Copyright 2026 Computer Use Agent contributors
 import Foundation
 import Darwin
+import OSLog
 
 /// Launch and cancellation are serialized separately from blocking pipe reads.
 @MainActor
@@ -9,20 +10,24 @@ final class TrialPlanner {
     private var running: Process?
     private var cancelling = false
     private var onShutdown: (() -> Void)?
-    private let spawn: @Sendable (Process, String, Pipe) throws -> Void
+    enum Backend: Sendable { case cpu, metal }
+    enum Phase: String, Sendable { case queued, spawned, firstByte, eof, exited }
+    typealias Measure = @Sendable (Phase, Int) -> Void
+    typealias Spawn = @Sendable (Process, String, Pipe) throws -> Void
+    private let measure: Measure
+    private let spawn: Spawn
+    private let draftSpawn: Spawn
 
-    private let draftSpawn: @Sendable (Process, String, Pipe) throws -> Void
-
-    init(spawn: @escaping @Sendable (Process, String, Pipe) throws -> Void = {
-        try TrialPlanner.launch($0, text: $1, output: $2)
-    }) {
-        self.spawn = spawn
-        self.draftSpawn = { try TrialPlanner.launchDraft($0, prompt: $1, output: $2) }
-    }
-
-    init(draftSpawn: @escaping @Sendable (Process, String, Pipe) throws -> Void) {
-        self.spawn = { try TrialPlanner.launch($0, text: $1, output: $2) }
-        self.draftSpawn = draftSpawn
+    init(backend: Backend = .metal, spawn: Spawn? = nil, draftSpawn: Spawn? = nil,
+         measure: Measure? = nil) {
+        self.spawn = spawn ?? { try TrialPlanner.launch($0, text: $1, output: $2) }
+        self.draftSpawn = draftSpawn ?? {
+            try TrialPlanner.launchDraft($0, prompt: $1, output: $2, backend: backend)
+        }
+        let logger = Logger(subsystem: "org.computer-use-agent.samantha-voice-trial", category: "trial")
+        self.measure = measure ?? { phase, milliseconds in
+            logger.notice("event=planner_\(phase.rawValue, privacy: .public) ms=\(milliseconds, privacy: .public)")
+        }
     }
 
     var busy: Bool { running != nil }
@@ -74,6 +79,11 @@ final class TrialPlanner {
                      completion: @escaping (Data?) -> Void) {
         let process = Process()
         running = process
+        let start = DispatchTime.now().uptimeNanoseconds
+        let mark: @Sendable (Phase) -> Void = { [measure] phase in
+            let elapsed = DispatchTime.now().uptimeNanoseconds - start
+            measure(phase, Int(elapsed / 1_000_000))
+        }
         let finish: (Data?) -> Void = { [weak self] plan in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.running === process else { return }
@@ -87,15 +97,17 @@ final class TrialPlanner {
             }
         }
         control.async {
+            mark(.queued)
             let output = Pipe()
             do {
                 try spawn(process, text, output)
+                mark(.spawned)
             } catch {
                 finish(nil)
                 return
             }
             DispatchQueue.global(qos: .userInitiated).async {
-                finish(Self.read(process, from: output.fileHandleForReading, limit: limit))
+                finish(Self.read(process, from: output.fileHandleForReading, limit: limit, mark: mark))
             }
         }
     }
@@ -148,7 +160,7 @@ final class TrialPlanner {
                              tokens: 8, context: 1024, stopAtMarker: false)
     }
 
-    private nonisolated static func launchDraft(_ process: Process, prompt: String, output: Pipe) throws {
+    private nonisolated static func launchDraft(_ process: Process, prompt: String, output: Pipe, backend: Backend) throws {
         let grammar = #"""
         root ::= ("{\"action\":\"replace_text\",\"text\":" string "}" | "{\"action\":\"clarify\"}" | "{\"action\":\"unsupported\"}") pad
         pad ::= "\n" pad
@@ -156,12 +168,12 @@ final class TrialPlanner {
         char ::= [^"\\\x00-\x1f] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4})
         """#
         try launchConfigured(process, prompt: prompt, output: output, grammar: grammar,
-                             tokens: 384, context: 2048, stopAtMarker: true)
+                             tokens: 384, context: 2048, stopAtMarker: true, backend: backend)
     }
 
     private nonisolated static func launchConfigured(
         _ process: Process, prompt: String, output: Pipe, grammar: String,
-        tokens: Int, context: Int, stopAtMarker: Bool
+        tokens: Int, context: Int, stopAtMarker: Bool, backend: Backend = .cpu
     ) throws {
         let home = FileManager.default.homeDirectoryForCurrentUser
         let model = home.appendingPathComponent(
@@ -173,11 +185,13 @@ final class TrialPlanner {
         }
         process.executableURL = URL(fileURLWithPath: "/opt/homebrew/bin/llama-completion")
         process.environment = ["HOME": home.path]
-        process.arguments = [
+        let device = backend == .metal ? ["--device", "MTL0", "-ngl", "99"]
+                                       : ["--device", "none", "-ngl", "0"]
+        process.arguments = device + [
             "--offline", "-m", model.path, "--file", "/dev/stdin",
             "--no-display-prompt", "--no-conversation", "--no-escape",
             "--log-verbosity", "0", "--color", "off", "--no-perf", "--no-warmup",
-            "--device", "none", "--no-repack", "-ngl", "0", "--fit", "off", "-c", String(context),
+            "--no-repack", "--fit", "off", "-c", String(context),
             "-n", String(tokens), "--temp", "0", "--grammar", grammar,
         ]
         // A bare LF matches the input prompt before generation. The object
@@ -193,10 +207,17 @@ final class TrialPlanner {
         try process.run()
     }
 
-    private nonisolated static func read(_ process: Process, from output: FileHandle, limit: Int) -> Data? {
+    private nonisolated static func read(_ process: Process, from output: FileHandle,
+                                         limit: Int, mark: (Phase) -> Void) -> Data? {
+        var seenContent = false
+        defer { mark(.exited) }
         var data = Data()
         do {
             while let chunk = try output.read(upToCount: limit + 1 - data.count), !chunk.isEmpty {
+                if !seenContent && chunk.contains(where: { ![9, 10, 13, 32].contains($0) }) {
+                    seenContent = true
+                    mark(.firstByte)
+                }
                 data.append(chunk)
                 if data.count > limit { break }
             }
@@ -205,6 +226,7 @@ final class TrialPlanner {
             process.waitUntilExit()
             return nil
         }
+        if data.count <= limit { mark(.eof) }
         if data.count > limit, process.isRunning { process.terminate() }
         process.waitUntilExit()
         guard process.terminationReason == .exit, process.terminationStatus == 0 else { return nil }
