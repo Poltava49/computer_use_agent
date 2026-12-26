@@ -10,22 +10,29 @@ import tempfile
 from pathlib import Path
 
 
+def make_environment() -> dict[str, str]:
+    """Prevent inherited Make flags from skipping checks or ignoring failures."""
+    blocked = {
+        "MAKEFLAGS",
+        "MAKEFILES",
+        "MFLAGS",
+        "MAKEOVERRIDES",
+        "GNUMAKEFLAGS",
+    }
+    return {key: value for key, value in os.environ.items() if key not in blocked}
+
+
 def _environment() -> dict[str, str]:
     # Git hooks and uv run may export paths into the caller's checkout.
     env = {
         key: value
-        for key, value in os.environ.items()
+        for key, value in make_environment().items()
         if not key.startswith(("GIT_", "UV_PROJECT"))
         and key
         not in {
             "PYTHONPATH",
             "PYTHONHOME",
             "UV_WORKING_DIR",
-            "MAKEFLAGS",
-            "MAKEFILES",
-            "MFLAGS",
-            "MAKEOVERRIDES",
-            "GNUMAKEFLAGS",
         }
     }
     active = env.pop("VIRTUAL_ENV", "")

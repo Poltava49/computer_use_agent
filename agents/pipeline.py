@@ -19,7 +19,11 @@ def review(filename: str) -> int:
         raise FileNotFoundError
     # Keep stdout reserved for the existing reviewer JSON verdict.
     subprocess.run(  # noqa: S603  # nosec B603
-        [make, "lint-docs"], check=True, stdout=sys.stderr, timeout=120
+        [make, "lint-docs"],
+        check=True,
+        stdout=sys.stderr,
+        timeout=120,
+        env=isolated.make_environment(),
     )
     return validate_role(["reviewer", filename])
 
