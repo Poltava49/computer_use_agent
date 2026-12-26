@@ -9,11 +9,24 @@ private final class TrialAudio {
     private let lock = NSLock()
     private var open = true
     let request = SFSpeechAudioBufferRecognitionRequest()
+    private let replay: TrialReplay
+
+    init(format: AVAudioFormat) {
+        replay = TrialReplay(format: format)
+    }
+
+    func takeRecording() -> AVAudioPCMBuffer? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard !open else { return nil }
+        return replay.take()
+    }
 
     func append(_ buffer: AVAudioPCMBuffer, until deadline: TimeInterval) {
         lock.lock()
         defer { lock.unlock() }
         if open && ProcessInfo.processInfo.systemUptime < deadline {
+            replay.append(buffer)
             request.append(buffer)
         }
     }
@@ -46,6 +59,7 @@ final class TrialSpeech {
     private var loggedEmptyPartial = false
     private var loggedNonemptyPartial = false
     private var pause = TrialPause()
+    private var retry = TrialRetry<AVAudioPCMBuffer>()
 
     func start(deadline: TimeInterval, attempt: Int, _ callback: @escaping (Event) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
@@ -120,20 +134,8 @@ final class TrialSpeech {
             complete(.failed("Микрофон недоступен."))
             return
         }
-        let audio = TrialAudio()
-        audio.request.requiresOnDeviceRecognition = true
-        audio.request.shouldReportPartialResults = true
-        audio.request.contextualStrings = ["Саманта", "открой Safari", "открой Сафари"]
-        recognizer.queue = .main
-        task = recognizer.recognitionTask(with: audio.request) { [weak self] result, error in
-            guard let self, self.active(id) else { return }
-            guard error == nil, let result else {
-                self.log(.speechFailed, code: error.map { ($0 as NSError).code })
-                self.complete(.failed("Не удалось распознать речь. Повторите пробу."))
-                return
-            }
-            self.receive(result, id: id)
-        }
+        let audio = TrialAudio(format: format)
+        recognize(audio.request, using: recognizer, id: id, partials: true)
         self.audio = audio
         self.engine = engine
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [deadline] buffer, _ in
@@ -149,6 +151,46 @@ final class TrialSpeech {
         }
     }
 
+    private func recognize(
+        _ request: SFSpeechAudioBufferRecognitionRequest, using recognizer: SFSpeechRecognizer,
+        id: UUID, partials: Bool
+    ) {
+        request.requiresOnDeviceRecognition = true
+        request.shouldReportPartialResults = partials
+        request.contextualStrings = ["Саманта", "открой Safari", "открой Сафари", "калькулятор"]
+        recognizer.queue = .main
+        task = recognizer.recognitionTask(with: request) { [weak self] result, error in
+            guard let self, self.active(id) else { return }
+            guard error == nil, let result else {
+                self.log(.speechFailed, code: error.map { ($0 as NSError).code })
+                self.complete(.failed("Не удалось распознать речь. Повторите пробу."))
+                return
+            }
+            self.receive(result, id: id)
+        }
+    }
+
+    private func retryAfterPause() -> Bool {
+        guard let recognizer else { return false }
+        let allowed = recognizer.supportsOnDeviceRecognition && recognizer.isAvailable
+            && SFSpeechRecognizer.authorizationStatus() == .authorized
+            && AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        guard let recording = retry.take(allowed: allowed) else { return false }
+
+        // Invalidate callbacks before cancellation. The outer attempt keeps its deadline.
+        let id = UUID()
+        generation = id
+        task?.cancel()
+        task = nil
+        guard active(id) else { return true }
+        log(.speechRetry)
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        recognize(request, using: recognizer, id: id, partials: false)
+        request.append(recording)
+        request.endAudio()
+        return true
+    }
+
     private func receive(_ result: SFSpeechRecognitionResult, id: UUID) {
         guard result.isFinal || engine != nil else { return }
         let text = result.bestTranscription.formattedString
@@ -160,6 +202,7 @@ final class TrialSpeech {
         if result.isFinal {
             guard !TrialPause.isEmpty(text) else {
                 log(.speechEmptyFinal)
+                if retryAfterPause() { return }
                 complete(.failed("Распознаватель вернул пустой текст. Повторите пробу."))
                 return
             }
@@ -184,6 +227,7 @@ final class TrialSpeech {
                   let audio = self.audio else { return }
             self.log(.pauseElapsed, code: Int(self.pause.delay * 1000))
             self.stopCapture()
+            self.retry.paused(audio.takeRecording())
             audio.request.endAudio()
             if self.active(id) { self.emit?(.recognizing) }
         }
@@ -212,6 +256,7 @@ final class TrialSpeech {
     func stop() {
         dispatchPrecondition(condition: .onQueue(.main))
         generation = nil
+        retry.clear()
         emit = nil
         stopCapture()
         task?.cancel()
