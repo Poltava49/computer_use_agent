@@ -10,10 +10,22 @@ private enum TrialTarget {
 @MainActor
 final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let planner = TrialPlanner()
-    private lazy var freeMode = NSButton(
-        checkboxWithTitle: "Свободная речь · локальная модель",
-        target: self, action: #selector(updateConsent)
-    )
+    private lazy var mode: NSPopUpButton = {
+        let selector = NSPopUpButton()
+        selector.addItems(withTitles: ["Safari · проба", "Открыть приложение", "Черновик"])
+        selector.target = self
+        selector.action = #selector(updateConsent)
+        return selector
+    }()
+    private let draft = DraftField()
+    private var usesDraft = false
+    private var draftSession: DraftSession?
+    private var draftProposal: (button: NSButton, token: UUID, generation: Int)?
+    private var draftTimer: Timer?
+    private var draftLocked = false
+    private let previewScroll = NSScrollView()
+    private let preview = NSTextView()
+    private let example = NSTextField(labelWithString: "«Саманта, открой Safari»")
     private let consent = NSTextField(wrappingLabelWithString: "")
     private var usesPlanner = false
     private var proposal: (button: NSButton, generation: Int, target: TrialTarget)?
@@ -36,7 +48,6 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let view = NSView()
         let title = NSTextField(labelWithString: "Саманта")
         title.font = .systemFont(ofSize: 28, weight: .semibold)
-        let example = NSTextField(labelWithString: "«Саманта, открой Safari»")
         example.font = .systemFont(ofSize: 19)
         stopButton.isEnabled = false
         startButton.keyEquivalent = "\r"
@@ -44,15 +55,29 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         buttons.orientation = .horizontal
         buttons.addArrangedSubview(startButton)
         buttons.addArrangedSubview(stopButton)
+        draft.scroll.translatesAutoresizingMaskIntoConstraints = false
+        preview.isEditable = false
+        preview.isRichText = false
+        preview.isSelectable = true
+        preview.isVerticallyResizable = true
+        preview.isHorizontallyResizable = false
+        preview.autoresizingMask = [.width]
+        preview.textContainer?.widthTracksTextView = true
+        preview.textContainer?.containerSize = NSSize(width: 560, height: CGFloat.greatestFiniteMagnitude)
+        previewScroll.documentView = preview
+        previewScroll.hasVerticalScroller = true
+        previewScroll.borderType = .bezelBorder
+        previewScroll.translatesAutoresizingMaskIntoConstraints = false
+        previewScroll.isHidden = true
         updateConsent()
         heard.textColor = .secondaryLabelColor
         heard.maximumNumberOfLines = 1
         heard.lineBreakMode = .byTruncatingTail
         heard.isHidden = true
-        let content = NSStackView(views: [title, example, freeMode, consent, status, heard, buttons])
+        let content = NSStackView(views: [title, example, mode, consent, draft.scroll, previewScroll, status, heard, buttons])
         content.orientation = .vertical
         content.alignment = .leading
-        content.spacing = 14
+        content.spacing = 12
         content.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(content)
         NSLayoutConstraint.activate([
@@ -61,10 +86,14 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             consent.widthAnchor.constraint(equalToConstant: 414),
             status.widthAnchor.constraint(equalToConstant: 414),
             heard.widthAnchor.constraint(equalToConstant: 414),
+            draft.scroll.widthAnchor.constraint(equalToConstant: 560),
+            draft.scroll.heightAnchor.constraint(equalToConstant: 120),
+            previewScroll.widthAnchor.constraint(equalToConstant: 560),
+            previewScroll.heightAnchor.constraint(equalToConstant: 150),
             content.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 470, height: 405),
+            contentRect: NSRect(x: 0, y: 0, width: 616, height: 760),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered, defer: false
         )
@@ -81,6 +110,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func windowWillClose(_ notification: Notification) {
         clearFeedback()
         stop()
+        draft.clear()
         NSApp.terminate(nil)
     }
 
@@ -101,16 +131,30 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func updateConsent() {
-        consent.stringValue = freeMode.state == .on
-            ? "Попросите открыть Safari или Калькулятор. Подтвердите выбор перед запуском."
-            : "Нажатие «Начать» разрешает открыть Safari по голосовой команде."
+        draft.scroll.isHidden = mode.indexOfSelectedItem != 2
+        example.stringValue = mode.indexOfSelectedItem == 2
+            ? "«Саманта, перенеси встречу на пятницу»"
+            : "«Саманта, открой Safari»"
+        switch mode.indexOfSelectedItem {
+        case 2:
+            consent.stringValue = "Черновик хранится в этом окне. Локальная модель получит его текст и поручение. Проверьте предложение перед заменой."
+        case 1:
+            consent.stringValue = "Попросите открыть Safari или Калькулятор. Подтвердите выбор перед запуском."
+        default:
+            consent.stringValue = "Нажатие «Начать» разрешает открыть Safari по голосовой команде."
+        }
+    }
+
+    private var canStart: Bool {
+        launch.deadline == nil && !launch.locked && !draftLocked && !planner.busy && !speech.retryBusy && classifier == nil
     }
 
     @objc private func start() {
-        guard launch.deadline == nil, !launch.locked, !planner.busy, classifier == nil else { return }
+        guard canStart else { return }
         clearFeedback()
-        usesPlanner = freeMode.state == .on
-        freeMode.isEnabled = false
+        usesPlanner = mode.indexOfSelectedItem != 0
+        usesDraft = mode.indexOfSelectedItem == 2
+        mode.isEnabled = false
         launch.begin(now: ProcessInfo.processInfo.systemUptime)
         let expected = launch.generation
         guard let expiry = launch.deadline else { return }
@@ -184,18 +228,25 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         launch.end(systemAcknowledged: requestCompleted)
         planner.stop { [weak self] in
             guard let self, self.launch.deadline == nil else { return }
-            self.startButton.isEnabled = !self.launch.locked && self.classifier == nil
+            self.startButton.isEnabled = self.canStart
         }
+        draftSession?.cancel()
+        draftSession = nil
+        clearDraftProposal()
         clearProposal()
-        freeMode.isEnabled = !launch.locked
+        mode.isEnabled = !launch.locked && !draftLocked
         timeout?.invalidate()
         timeout = nil
         speech.stop()
+        speech.awaitRetryExit { [weak self] in
+            guard let self else { return }
+            self.startButton.isEnabled = self.canStart
+        }
         hideWaves()
         pending = nil
         if let classifier, classifier.isRunning { classifier.terminate() }
         status.stringValue = message
-        startButton.isEnabled = !launch.locked && !planner.busy && classifier == nil
+        startButton.isEnabled = canStart
         stopButton.isEnabled = false
     }
 
@@ -227,6 +278,10 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 finish("Начните с «Саманта» и произнесите поручение.")
                 return
             }
+            if usesDraft {
+                planDraft(request, generation: expected)
+                return
+            }
             status.stringValue = "Выбираю приложение…"
             log(.planning)
             planner.start(request) { [weak self] plan in
@@ -250,7 +305,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard let self, self.classifier === child else { return }
                 self.classifier = nil
                 guard self.active(expected) else {
-                    self.startButton.isEnabled = self.launch.deadline == nil && !self.launch.locked
+                    self.startButton.isEnabled = self.canStart
                     return
                 }
                 if child.terminationStatus != 0 {
@@ -308,6 +363,94 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         default:
             log(.classifierInvalidOutput)
             finish("Проверка команды завершилась ошибкой.")
+        }
+    }
+
+    private func planDraft(_ request: String, generation: Int) {
+        guard draftSession == nil, let window, let baseline = draft.read(in: window),
+              let deadline = launch.deadline,
+              let session = DraftSession(generation: generation, deadline: deadline,
+                  window: window, field: draft.view, baseline: baseline, revision: draft.revision) else {
+            finish("Черновик недоступен. Проверьте поле и повторите пробу.")
+            return
+        }
+        draftSession = session
+        status.stringValue = "Готовлю правку черновика…"
+        log(.planning)
+        planner.startDraft(request, baseline: baseline) { [weak self] plan in
+            guard let self, self.active(generation), self.draftSession === session else { return }
+            switch plan {
+            case .replaceText(let text):
+                guard let token = session.propose(text, now: ProcessInfo.processInfo.systemUptime) else {
+                    self.finish("Предложение уже недействительно.")
+                    return
+                }
+                self.preview.string = "Исходный текст:\n" + DraftPlan.preview(session.baseline)
+                    + "\n\nНовый текст:\n" + DraftPlan.preview(text)
+                self.previewScroll.isHidden = false
+                let button = NSButton(title: "Заменить в черновике", target: self,
+                                      action: #selector(self.confirmDraft(_:)))
+                self.draftProposal = (button, token, generation)
+                self.buttons.addArrangedSubview(button)
+                self.log(.proposed)
+                self.status.stringValue = "Проверьте оба текста и подтвердите замену."
+                self.draftTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.draftProposal?.token == token,
+                              self.launch.generation == generation else { return }
+                        self.finish("Время подтверждения истекло. Черновик не изменён.")
+                    }
+                }
+            case .clarify:
+                self.log(.clarification)
+                self.finish("Уточните правку черновика и повторите пробу.")
+            case .unsupported:
+                self.log(.unsupported)
+                self.finish("В этом режиме можно изменить текст черновика.")
+            case nil:
+                self.log(.planningFailed)
+                self.finish("Не удалось получить правку от локальной модели.")
+            }
+        }
+    }
+
+    private func clearDraftProposal() {
+        draftTimer?.invalidate()
+        draftTimer = nil
+        if let proposal = draftProposal {
+            buttons.removeArrangedSubview(proposal.button)
+            proposal.button.removeFromSuperview()
+        }
+        draftProposal = nil
+        preview.string = ""
+        previewScroll.isHidden = true
+    }
+
+    @objc private func confirmDraft(_ sender: NSButton) {
+        guard usesDraft, mode.indexOfSelectedItem == 2, let proposal = draftProposal,
+              sender === proposal.button, active(proposal.generation), let session = draftSession,
+              let window else { return }
+        clearDraftProposal()
+        let result = session.confirm(proposal.token, generation: launch.generation,
+            window: window, field: draft.view, revision: draft.revision,
+            now: { ProcessInfo.processInfo.systemUptime },
+            read: { self.draft.read(in: window) }, write: { self.draft.write($0) })
+        switch result {
+        case .verified:
+            log(.draftVerified)
+            finish("Текст в черновике проверен.")
+        case .alreadySet:
+            log(.draftAlreadySet)
+            finish("Текст уже совпадает. Запись не выполнялась.")
+        case .rejected:
+            log(.draftRejected)
+            finish("Черновик или условия изменились. Подготовьте новое поручение.")
+        case .unknown, .cancelledUnknown:
+            draftLocked = true
+            log(.draftUnknown)
+            finish(result == .cancelledUnknown
+                ? "Отменено. Результат замены неизвестен. Проверьте поле и перезапустите пробу."
+                : "Результат замены неизвестен. Проверьте поле и перезапустите пробу.")
         }
     }
 
