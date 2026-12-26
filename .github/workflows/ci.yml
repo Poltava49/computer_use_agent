@@ -29,6 +29,7 @@ jobs:
         with:
           persist-credentials: false
       - run: sh tests/native/voice_trial/run-draft-checks.sh
+      - run: sh tests/native/voice_trial/run-window-checks.sh
       - name: Compile voice application without microphone or model
         run: >-
           swiftc -warnings-as-errors -module-cache-path "$PWD/build/swift-cache"

@@ -12,11 +12,15 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let planner = TrialPlanner()
     private lazy var mode: NSPopUpButton = {
         let selector = NSPopUpButton()
-        selector.addItems(withTitles: ["Safari · проба", "Открыть приложение", "Черновик"])
+        selector.addItems(withTitles: ["Safari · проба", "Открыть приложение", "Черновик", "Свернуть окно"])
         selector.target = self
         selector.action = #selector(updateConsent)
         return selector
     }()
+    private let windowAction = WindowAction()
+    private var usesWindow = false
+    private var windowProposal: (button: NSButton, token: UUID, generation: Int)?
+    private var windowTimer: Timer?
     private let draft = DraftField()
     private var usesDraft = false
     private var draftSession: DraftSession?
@@ -115,6 +119,14 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if windowAction.busy {
+            stop()
+            guard windowAction.busy else { return .terminateNow }
+            windowAction.stop {
+                DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) }
+            }
+            return .terminateLater
+        }
         if speech.retryBusy {
             stop()
             speech.awaitRetryExit { sender.reply(toApplicationShouldTerminate: true) }
@@ -136,6 +148,9 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             ? "«Саманта, перенеси встречу на пятницу»"
             : "«Саманта, открой Safari»"
         switch mode.indexOfSelectedItem {
+        case 3:
+            example.stringValue = "«Саманта, сверни Safari»"
+            consent.stringValue = "Оставьте одно окно Safari или Калькулятора. Проверьте название приложения перед подтверждением."
         case 2:
             consent.stringValue = "Черновик хранится в этом окне. Локальная модель получит его текст и поручение. Проверьте предложение перед заменой."
         case 1:
@@ -146,13 +161,14 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private var canStart: Bool {
-        launch.deadline == nil && !launch.locked && !draftLocked && !planner.busy && !speech.retryBusy && classifier == nil
+        launch.deadline == nil && !launch.locked && !draftLocked && !windowAction.busy && !planner.busy && !speech.retryBusy && classifier == nil
     }
 
     @objc private func start() {
         guard canStart else { return }
         clearFeedback()
         usesPlanner = mode.indexOfSelectedItem != 0
+        usesWindow = mode.indexOfSelectedItem == 3
         usesDraft = mode.indexOfSelectedItem == 2
         mode.isEnabled = false
         launch.begin(now: ProcessInfo.processInfo.systemUptime)
@@ -225,6 +241,12 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func finish(_ message: String, requestCompleted: Bool = false) {
+        let uncertain = windowAction.stop { [weak self] in
+            guard let self else { return }
+            self.startButton.isEnabled = self.canStart
+        }
+        if uncertain { draftLocked = true }
+        clearWindowProposal()
         launch.end(systemAcknowledged: requestCompleted)
         planner.stop { [weak self] in
             guard let self, self.launch.deadline == nil else { return }
@@ -245,7 +267,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         hideWaves()
         pending = nil
         if let classifier, classifier.isRunning { classifier.terminate() }
-        status.stringValue = message
+        status.stringValue = uncertain ? "Результат неизвестен. Проверьте окно и перезапустите Саманту." : message
         startButton.isEnabled = canStart
         stopButton.isEnabled = false
     }
@@ -276,6 +298,10 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if final && usesPlanner {
             guard let request = TrialPlan.request(text) else {
                 finish("Начните с «Саманта» и произнесите поручение.")
+                return
+            }
+            if usesWindow {
+                planWindow(request, generation: expected)
                 return
             }
             if usesDraft {
@@ -364,6 +390,91 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             log(.classifierInvalidOutput)
             finish("Проверка команды завершилась ошибкой.")
         }
+    }
+
+    private func planWindow(_ request: String, generation: Int) {
+        log(.planning)
+        status.stringValue = "Определяю, какое окно свернуть…"
+        planner.startWindow(request) { [weak self] plan in
+            guard let self, self.active(generation), let deadline = self.launch.deadline else { return }
+            guard let plan else {
+                self.finish("Не удалось получить ответ локальной модели.")
+                return
+            }
+            switch plan {
+            case .clarify: self.finish("Уточните, какое окно свернуть.")
+            case .unsupported: self.finish("В этом режиме можно свернуть Safari или Калькулятор.")
+            case .safari, .calculator:
+                self.status.stringValue = "Проверяю окно…"
+                self.windowAction.prepare(plan, generation: generation, deadline: deadline) { [weak self] result in
+                    guard let self, self.launch.generation == generation else { return }
+                    if case .unknown = result {
+                        self.unknownWindowResult()
+                        return
+                    }
+                    if case .verified = result {
+                        guard self.launch.active(generation, now: ProcessInfo.processInfo.systemUptime) else {
+                            self.unknownWindowResult()
+                            return
+                        }
+                    }
+                    guard self.active(generation) else { return }
+                    self.showWindowResult(result, plan: plan, generation: generation)
+                }
+            }
+        }
+    }
+
+    private func unknownWindowResult() {
+        draftLocked = true
+        log(.windowUnknown)
+        finish("Результат неизвестен. Проверьте окно и перезапустите Саманту.")
+    }
+
+    private func showWindowResult(_ result: WindowAction.Result, plan: WindowPlan, generation: Int) {
+        switch result {
+        case .proposed(let token):
+            let button = NSButton(title: "Свернуть " + plan.title, target: self,
+                                  action: #selector(confirmWindow(_:)))
+            windowProposal = (button, token, generation)
+            buttons.addArrangedSubview(button)
+            log(.proposed)
+            status.stringValue = "Подтвердите сворачивание окна или нажмите «Стоп»."
+            windowTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: false) { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    guard let self, self.windowProposal?.token == token else { return }
+                    self.finish("Время подтверждения истекло.")
+                }
+            }
+        case .denied:
+            log(.windowDenied)
+            finish("Разрешите Саманте доступ в настройках macOS → Конфиденциальность и безопасность → Универсальный доступ.")
+        case .unavailable: finish("Оставьте одно обычное окно приложения " + plan.title + " и повторите.")
+        case .stale: finish("Окно или условия изменились. Повторите поручение.")
+        case .alreadyMinimized: finish("Окно уже свёрнуто.")
+        case .verified:
+            log(.windowVerified)
+            finish("Проверено. Окно приложения " + plan.title + " свёрнуто.")
+        case .unknown: unknownWindowResult()
+        }
+    }
+
+    private func clearWindowProposal() {
+        windowTimer?.invalidate()
+        windowTimer = nil
+        if let proposal = windowProposal {
+            buttons.removeArrangedSubview(proposal.button)
+            proposal.button.removeFromSuperview()
+        }
+        windowProposal = nil
+    }
+
+    @objc private func confirmWindow(_ sender: NSButton) {
+        guard usesWindow, mode.indexOfSelectedItem == 3, let proposal = windowProposal,
+              sender === proposal.button, active(proposal.generation) else { return }
+        clearWindowProposal()
+        status.stringValue = "Проверяю результат…"
+        windowAction.confirm(proposal.token, generation: proposal.generation)
     }
 
     private func planDraft(_ request: String, generation: Int) {

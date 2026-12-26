@@ -74,7 +74,7 @@ final class TrialPlanner {
         run(prompt, limit: 4096, spawn: draftSpawn) { completion($0.flatMap(DraftPlan.parse)) }
     }
 
-    private func run(_ text: String, limit: Int,
+    func run(_ text: String, limit: Int,
                      spawn: @escaping @Sendable (Process, String, Pipe) throws -> Void,
                      completion: @escaping (Data?) -> Void) {
         let process = Process()
@@ -171,7 +171,7 @@ final class TrialPlanner {
                              tokens: 384, context: 2048, stopAtMarker: true, backend: backend)
     }
 
-    private nonisolated static func launchConfigured(
+    nonisolated static func launchConfigured(
         _ process: Process, prompt: String, output: Pipe, grammar: String,
         tokens: Int, context: Int, stopAtMarker: Bool, backend: Backend = .cpu
     ) throws {
