@@ -6,7 +6,9 @@ import errno
 import importlib.util
 import json
 import os
+import runpy
 import sys
+from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType
 
@@ -121,11 +123,19 @@ def test_repeated_cancel_cleans_processes_and_descriptors(
 
     monkeypatch.setattr(module.os, "openpty", openpty)
 
+    probe = (
+        runpy.run_path(str(_TESTS / "fixtures" / "active_start.py"))["Probe"](tmp_path)
+        if mode == "active"
+        else None
+    )
+
     async def cancel() -> str:
-        async with asyncio.timeout(15):
+        async with asyncio.timeout(15) as timeout:
             task = asyncio.create_task(
                 module.run(app, model="offline", effort="medium", root=tmp_path)
             )
+            if probe is not None:
+                return str(await probe.cancel(task, timeout))
             try:
                 while not (tmp_path / "fake.active").is_file():
                     assert not task.done()
@@ -139,22 +149,23 @@ def test_repeated_cancel_cleans_processes_and_descriptors(
                     task.cancel()
                     await task
 
-    assert asyncio.run(cancel()) == "cancelled"
-    state = json.loads((tmp_path / "state.json").read_text())
-    assert state["status"] == "cancelled"
-    if mode == "partial":
-        assert state["accepted_steps"] == 1
-        assert state["pending_calls"] == 0
-    assert state["retry_allowed"] is False
-    assert state["cleanup"] == "complete"
-    assert "SECRET" not in json.dumps(state)
-    assert (tmp_path / "fake-executions").read_text() == "exec\n"
-    for name in ("fixture.pid", "mcp.pid"):
-        path = tmp_path / name
-        if path.exists():
-            with pytest.raises(ProcessLookupError):
-                os.kill(int(path.read_text()), 0)
-    for fd in descriptors:
-        with pytest.raises(OSError, match="Bad file descriptor") as stopped:
-            os.fstat(fd)
-        assert stopped.value.errno == errno.EBADF
+    with probe.annotate() if probe is not None else nullcontext():
+        assert asyncio.run(cancel()) == "cancelled"
+        state = json.loads((tmp_path / "state.json").read_text())
+        assert state["status"] == "cancelled"
+        if mode == "partial":
+            assert state["accepted_steps"] == 1
+            assert state["pending_calls"] == 0
+        assert state["retry_allowed"] is False
+        assert state["cleanup"] == "complete"
+        assert "SECRET" not in json.dumps(state)
+        assert (tmp_path / "fake-executions").read_text() == "exec\n"
+        for name in ("fixture.pid", "mcp.pid"):
+            path = tmp_path / name
+            if path.exists():
+                with pytest.raises(ProcessLookupError):
+                    os.kill(int(path.read_text()), 0)
+        for fd in descriptors:
+            with pytest.raises(OSError, match="Bad file descriptor") as stopped:
+                os.fstat(fd)
+            assert stopped.value.errno == errno.EBADF
