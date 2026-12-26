@@ -16,6 +16,12 @@ extension TrialPlanner {
         Свернуть калькулятор — minimize_calculator.
         Неясная цель — clarify.
         Закрытие, запуск, отрицание, несколько действий, прочее — unsupported.
+        Сначала проверь запрет. При отрицании всегда выбирай unsupported,
+        даже если окно и действие названы явно.
+        Не убирай окно калькулятора => unsupported
+        Оставь браузер открытым => unsupported
+        Спрячь окно калькулятора в Dock => minimize_calculator
+        Сверни окно => clarify
         Просьба: \(encoded.replacingOccurrences(of: "<", with: "\\u003C"))<turn|>
         <|turn>model
 
@@ -27,7 +33,7 @@ extension TrialPlanner {
             pad ::= " \n\t" pad
             """#
             try Self.launchConfigured(process, prompt: text, output: output, grammar: grammar,
-                                      tokens: 12, context: 1024, stopAtMarker: false)
+                                      tokens: 12, context: 1024, stopAtMarker: false, backend: .metal)
         }) { completion($0.flatMap(WindowPlan.parse)) }
     }
 }
