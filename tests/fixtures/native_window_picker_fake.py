@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+from picker_platform import picker_platform
 from window_picker_ffi import FakeAPI
 
 from computer_use_agent.window_picker_contracts import Application
@@ -54,8 +55,8 @@ if __name__ == "__main__":
     api = OwnedAPI(int(raw_pid))
     try:
         with (
+            picker_platform(),
             patch.object(_STAND, "_Libraries", lambda: api),
-            patch.object(sys, "platform", "darwin"),
         ):
             _STAND.Harness(tty, Path(receipt), int(raw_pid)).run()
     finally:

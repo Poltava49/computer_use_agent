@@ -31,6 +31,8 @@ struct TrialPause {
         return true
     }
 
+    func matches(_ token: UUID) -> Bool { current == token }
+
     mutating func clear() {
         current = nil
     }
