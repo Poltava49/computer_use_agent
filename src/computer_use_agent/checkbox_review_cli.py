@@ -19,13 +19,18 @@ from computer_use_agent.checkbox_review import (
 )
 from computer_use_agent.lifecycle import ShutdownError, stop_event, supervise
 from computer_use_agent.macos import _worker
-from computer_use_agent.mcp_stdio import serve
 from computer_use_agent.selected_checkbox import (
     Native,
     SelectedCheckboxSelection,
     SelectedCheckboxSession,
 )
-from computer_use_agent.selected_checkbox_cli import _Arguments, _index, _path, _pid
+from computer_use_agent.selected_checkbox_cli import (
+    _Arguments,
+    _index,
+    _path,
+    _pid,
+    serve,
+)
 
 _MAX_CANDIDATES = 8
 _MAX_INPUT = 80
