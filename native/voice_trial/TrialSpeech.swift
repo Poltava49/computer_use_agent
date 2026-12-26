@@ -43,6 +43,8 @@ final class TrialSpeech {
     private var task: SFSpeechRecognitionTask?
     private var engine: AVAudioEngine?
     private var audio: TrialAudio?
+    private var loggedEmptyPartial = false
+    private var loggedNonemptyPartial = false
     private var pause = TrialPause()
 
     func start(deadline: TimeInterval, attempt: Int, _ callback: @escaping (Event) -> Void) {
@@ -52,6 +54,8 @@ final class TrialSpeech {
         generation = id
         self.deadline = deadline
         self.attempt = attempt
+        loggedEmptyPartial = false
+        loggedNonemptyPartial = false
         emit = callback
         guard active(id) else { return }
         log(.speechPermissionRequested)
@@ -154,16 +158,31 @@ final class TrialSpeech {
             return
         }
         if result.isFinal {
+            guard !TrialPause.isEmpty(text) else {
+                log(.speechEmptyFinal)
+                complete(.failed("Распознаватель вернул пустой текст. Повторите пробу."))
+                return
+            }
             log(.speechFinal)
             complete(.finalText(text))
             return
         }
-        let token = pause.arm(now: ProcessInfo.processInfo.systemUptime, partial: text)
+        guard let token = pause.armPartial(now: ProcessInfo.processInfo.systemUptime, partial: text) else {
+            if !loggedEmptyPartial {
+                log(.speechEmptyPartial)
+                loggedEmptyPartial = true
+            }
+            return
+        }
+        if !loggedNonemptyPartial {
+            log(.speechFirstPartial)
+            loggedNonemptyPartial = true
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + pause.delay) { [weak self] in
             guard let self, self.active(id),
                   self.pause.consume(token, now: ProcessInfo.processInfo.systemUptime),
                   let audio = self.audio else { return }
-            self.log(.pauseElapsed)
+            self.log(.pauseElapsed, code: Int(self.pause.delay * 1000))
             self.stopCapture()
             audio.request.endAudio()
             if self.active(id) { self.emit?(.recognizing) }
