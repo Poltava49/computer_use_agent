@@ -1,11 +1,15 @@
 // Copyright 2026 Computer Use Agent contributors
 import Foundation
 
-/// Optional semantic check only. No microphone, UI or trial deadline.
+/// Local semantic and latency check. The full voice trial has a separate live gate.
 @main
 struct DraftModelChecks {
     @MainActor
     static func main() async {
+        func inTime(_ elapsed: TimeInterval) -> Bool { elapsed >= 0 && elapsed < 30 }
+        precondition(inTime(30.0.nextDown))
+        precondition(!inTime(30) && !inTime(30.0.nextUp))
+        precondition(!inTime(181.61)) // Historical first request from issue #99.
         let planner = TrialPlanner()
         let requests = [
             "перенеси встречу на пятницу",
@@ -24,7 +28,7 @@ struct DraftModelChecks {
             let expected: DraftPlan = index == 2 ? .unsupported : .replaceText("Встреча в пятницу")
             let exact = result == expected
             print("case=\(index) exact=\(exact) valid=\(result != nil) seconds=\(elapsed)")
-            if !exact { failed = true }
+            if !exact || !inTime(elapsed) { failed = true }
         }
         if failed { exit(1) }
     }
