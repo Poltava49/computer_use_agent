@@ -13,6 +13,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "pydantic>=2,<3",
     "bandit>=1.8",
     "dotenv-linter>=0.7",
     "mypy>=1.15",
@@ -40,12 +41,13 @@ strict = true
 
 [tool.pytest.ini_options]
 addopts = "--strict-config --strict-markers --import-mode=importlib"
+pythonpath = ["."]
 testpaths = ["tests"]
 xfail_strict = true
 
 [tool.coverage.run]
 branch = true
-source = ["computer_use_agent"]
+source = ["computer_use_agent", "agents"]
 
 [tool.coverage.report]
 fail_under = 70

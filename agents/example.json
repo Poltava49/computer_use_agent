@@ -1,0 +1,51 @@
+{
+  "spec": {
+    "issue": 1,
+    "mode": "critical",
+    "defect": true,
+    "writer": "writer",
+    "architect": "architect",
+    "contract": "При отмене после записи результат неизвестен. Повтор запрещён.",
+    "criteria": {
+      "AC-01": "При отмене и ошибке проверки отправить запись только один раз."
+    }
+  },
+  "plan": {
+    "tester": "tester",
+    "checks": {
+      "AC-01": {
+        "input": "Отмена после записи, затем TimeoutError",
+        "expected": "cancelled, effect=unknown, одна запись",
+        "test": "test_no_retry"
+      }
+    }
+  },
+  "developers": [
+    "dev"
+  ],
+  "approval": {
+    "reviewer": "reviewer",
+    "version": "28394b7cdde8de7b58c44292df88a3c8b3e01fdfa70e59bd8316ef33dc11650c",
+    "approved": true
+  },
+  "red": {
+    "test": "test_no_retry",
+    "sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "failure": "Ожидалась одна запись, получено две."
+  },
+  "report": {
+    "version": "28394b7cdde8de7b58c44292df88a3c8b3e01fdfa70e59bd8316ef33dc11650c",
+    "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "passed": {
+      "AC-01": "test_no_retry: одна запись, cancelled и unknown. Полный набор прошёл."
+    }
+  },
+  "final": {
+    "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "review_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "ci_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "reviewer": "reviewer",
+    "approved": true,
+    "ci_passed": true
+  }
+}
