@@ -9,6 +9,28 @@ if [ ! -x "$root/.venv/bin/python" ]; then
     exit 1
 fi
 
+# Resolve uv's base interpreter while the disposable build environment exists.
+python=$("$root/.venv/bin/python" -I -S -B - "$root" <<'PYTHON'
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+base = Path(sys._base_executable).resolve(strict=True)
+excluded = [sys.argv[1], tempfile.gettempdir(), "/tmp", "/var/tmp", "/var/folders"]
+if (not base.is_file() or not os.access(base, os.X_OK)
+        or any(Path(folder).resolve() in base.parents for folder in excluded)
+        or any((folder / "pyvenv.cfg").exists() for folder in base.parents)):
+    sys.exit("A stable base Python outside the build environment is required.")
+print(base)
+PYTHON
+)
+"$python" -I -S -B -c '
+import sys
+if sys.version_info < (3, 12) or sys.prefix != sys.base_prefix:
+    sys.exit("Base Python 3.12+ is required.")
+'
+
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/computer_use_agent"
 mkdir -p "$root/build/swift-cache"
 cache=$(CDPATH= cd -P "$root/build/swift-cache" && pwd -P)
@@ -20,7 +42,7 @@ for module in __init__ voice_cycle voice_trial; do
     cp "$root/src/computer_use_agent/$module.py" \
         "$app/Contents/Resources/computer_use_agent/$module.py"
 done
-printf '%s' "$root/.venv/bin/python" > "$app/Contents/Resources/python-path"
+printf '%s' "$python" > "$app/Contents/Resources/python-path"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"
 printf '%s\n' "$app"
