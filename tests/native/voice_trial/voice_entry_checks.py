@@ -26,6 +26,7 @@ def main() -> int:
     assert len(event) == 1
     fixture = (
         """import Foundation
+import OSLog
 enum TrialLog {
 """
         + event[0]
@@ -42,15 +43,18 @@ final class Planner {
 }
 @MainActor final class Trial {
     struct Launch { let generation = 7 }
+    struct Speech { func responseMilliseconds() -> Int? { nil } }
+    let speech = Speech()
     let launch = Launch()
     let planner = Planner()
     let heard = Label(), status = Label()
     var feedback = TrialFeedback()
-    var usesWindow = false, usesDraft = false
+    var usesWindow = false, usesDraft = false, usesAuto = false
     var ended = false
     func finish(_ message: String) { ended = true }
     func active(_ expected: Int) -> Bool { true }
     func present(_ plan: TrialPlan?, generation: Int) { fatalError() }
+    func planAuto(_ request: String, generation: Int) { fatalError() }
     func planWindow(_ request: String, generation: Int) { fatalError() }
     func planDraft(_ request: String, generation: Int) { fatalError() }
 """
@@ -65,7 +69,7 @@ final class Planner {
 }
 @MainActor func check() -> Bool {
     var ok = true
-    for mode in 1...3 {
+    for mode in 1...4 {
         for (text, reason) in [("Сверни Safari", "wrong_wake"),
                                ("Самантаже", "wrong_wake"),
                                ("Саманта", "missing_request"),
@@ -74,6 +78,7 @@ final class Planner {
                                ("Саманта, ...", "missing_request")] {
             TrialLog.seen = []
             let trial = Trial()
+            trial.usesAuto = mode == 4
             trial.usesWindow = mode == 3
             trial.usesDraft = mode == 2
             trial.probe(text, final: true, usesPlanner: true)

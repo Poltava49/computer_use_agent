@@ -28,3 +28,6 @@ check DraftFieldChecks "$src/DraftPlan.swift" "$src/DraftField.swift"
 python3 tests/native/voice_trial/retry_busy_checks.py
 check FeedbackChecks "$src/TrialFeedback.swift"
 python3 tests/native/voice_trial/voice_entry_checks.py
+check WakeSessionChecks "$src/TrialPlan.swift" "$src/WakeSession.swift"
+check WavePanelChecks "$src/WavePanel.swift"
+check AutoChecks "$src/AutoPlanner.swift" "$src/TrialPlanner.swift" "$src/TrialPlan.swift" "$src/DraftPlan.swift"

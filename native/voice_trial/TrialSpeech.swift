@@ -8,25 +8,45 @@ import Speech
 private final class TrialAudio {
     private let lock = NSLock()
     private var open = true
-    let request = SFSpeechAudioBufferRecognitionRequest()
-    private let replay: TrialReplay
+    private var endpoint = SpeechEnd()
+    private let fast = CommandLine.arguments.contains("--fast-response")
+    var sample: SpeechEnd { lock.withLock { endpoint } }
 
-    init(format: AVAudioFormat) {
-        replay = TrialReplay(format: format)
+    // Make the last silence check and tap closure one operation.
+    func endIfSilent(at now: TimeInterval) -> Bool? {
+        lock.withLock {
+            guard open, endpoint.reliable(at: now) else { return nil }
+            guard endpoint.silent else { return false }
+            open = false
+            return true
+        }
+    }
+    let request = SFSpeechAudioBufferRecognitionRequest()
+    private let replay: TrialReplay?
+
+    init(format: AVAudioFormat, mayReplay: Bool) {
+        replay = mayReplay ? TrialReplay(format: format) : nil
     }
 
     func takeRecording() -> AVAudioPCMBuffer? {
         lock.lock()
         defer { lock.unlock() }
         guard !open else { return nil }
-        return replay.take()
+        return replay?.take()
     }
 
     func append(_ buffer: AVAudioPCMBuffer, until deadline: TimeInterval) {
         lock.lock()
         defer { lock.unlock() }
         if open && ProcessInfo.processInfo.systemUptime < deadline {
-            replay.append(buffer)
+            if fast, let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 {
+                var peak: Float = 0
+                for index in 0..<Int(buffer.frameLength) {
+                    peak = max(peak, abs(samples[index * buffer.stride]))
+                }
+                endpoint.add(peak: peak, at: ProcessInfo.processInfo.systemUptime)
+            }
+            replay?.append(buffer)
             request.append(buffer)
         }
     }
@@ -49,6 +69,7 @@ final class TrialSpeech {
     }
 
     private var generation: UUID?
+    private var mayReplay = true
     private var attempt = 0
     private var deadline: TimeInterval = 0
     private var emit: ((Event) -> Void)?
@@ -59,18 +80,26 @@ final class TrialSpeech {
     private var loggedEmptyPartial = false
     private var loggedNonemptyPartial = false
     private var pause = TrialPause()
+    private var fastToken: UUID?
+    private var endpoint = SpeechEnd()
+
+    func responseMilliseconds() -> Int? {
+        endpoint.elapsed(at: ProcessInfo.processInfo.systemUptime)
+    }
     private let whisper = TrialWhisper()
     var retryBusy: Bool { whisper.busy }
     func awaitRetryExit(_ done: @escaping () -> Void) { whisper.stop(onExit: done) }
     private var retry = TrialRetry<AVAudioPCMBuffer>()
 
-    func start(deadline: TimeInterval, attempt: Int, _ callback: @escaping (Event) -> Void) {
+    func start(deadline: TimeInterval, attempt: Int, mayReplay: Bool = true, _ callback: @escaping (Event) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard generation == nil else { return }
         let id = UUID()
         generation = id
+        endpoint = SpeechEnd()
         self.deadline = deadline
         self.attempt = attempt
+        self.mayReplay = mayReplay
         loggedEmptyPartial = false
         loggedNonemptyPartial = false
         emit = callback
@@ -137,7 +166,7 @@ final class TrialSpeech {
             complete(.failed("Микрофон недоступен."))
             return
         }
-        let audio = TrialAudio(format: format)
+        let audio = TrialAudio(format: format, mayReplay: mayReplay)
         recognize(audio.request, using: recognizer, id: id)
         self.audio = audio
         self.engine = engine
@@ -212,6 +241,10 @@ final class TrialSpeech {
         if result.isFinal {
             guard !TrialPause.isEmpty(text) else {
                 log(.speechEmptyFinal)
+                guard mayReplay else {
+                    complete(.finalText(""))
+                    return
+                }
                 if retryAfterPause() { return }
                 complete(.failed("Распознаватель вернул пустой текст. Повторите пробу."))
                 return
@@ -220,7 +253,10 @@ final class TrialSpeech {
             complete(.finalText(text))
             return
         }
+        fastToken = nil
         guard let token = pause.armPartial(now: ProcessInfo.processInfo.systemUptime, partial: text) else {
+            // Empty revisions can retract a previous wake without resetting the pause.
+            if !mayReplay { emit?(.partial("")) }
             if !loggedEmptyPartial {
                 log(.speechEmptyPartial)
                 loggedEmptyPartial = true
@@ -231,17 +267,33 @@ final class TrialSpeech {
             log(.speechFirstPartial)
             loggedNonemptyPartial = true
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + pause.delay) { [weak self] in
-            guard let self, self.active(id),
-                  self.pause.consume(token, now: ProcessInfo.processInfo.systemUptime),
-                  let audio = self.audio else { return }
-            self.log(.pauseElapsed, code: Int(self.pause.delay * 1000))
+        let fast = CommandLine.arguments.contains("--fast-response") &&
+            TrialPlan.request(text) != nil
+        if fast { fastToken = token }
+        scheduleEnd(id, token, after: fast ? 0.025 : pause.delay)
+        emit?(.partial(text))
+    }
+
+    private func scheduleEnd(_ id: UUID, _ token: UUID, after delay: TimeInterval) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, self.active(id), let audio = self.audio,
+                  self.pause.matches(token) else { return }
+            let now = ProcessInfo.processInfo.systemUptime
+            let fast = self.fastToken == token ? audio.endIfSilent(at: now) : nil
+            if fast == false {
+                self.scheduleEnd(id, token, after: 0.025)
+                return
+            }
+            if fast == nil && !self.pause.consume(token, now: now) {
+                self.scheduleEnd(id, token, after: 0.025)
+                return
+            }
+            self.log(.pauseElapsed, code: fast == true ? 250 : Int(self.pause.delay * 1000))
             self.stopCapture()
             self.retry.paused(audio.takeRecording())
             audio.request.endAudio()
             if self.active(id) { self.emit?(.recognizing) }
         }
-        emit?(.partial(text))
     }
 
     private func log(_ event: TrialLog.Event, code: Int? = nil) {
@@ -251,6 +303,7 @@ final class TrialSpeech {
     private func stopCapture() {
         pause.clear()
         audio?.close()
+        if let audio { endpoint = audio.sample }
         engine?.stop()
         engine?.inputNode.removeTap(onBus: 0)
         engine = nil

@@ -13,13 +13,19 @@ from computer_use_agent.checkbox_review_cli import Terminal
 from computer_use_agent.lifecycle import ShutdownError, supervise
 from computer_use_agent.macos import _worker
 from computer_use_agent.selected_checkbox_cli import _Arguments
-from computer_use_agent.window_mcp import serve
 from computer_use_agent.window_picker_contracts import PickerEntry
 from computer_use_agent.window_session import WindowReader, WindowSession
 
 _MAX_APPS = 32
 _MAX_WINDOWS = 64
 _MAX_PROMPT = 32768
+
+
+async def serve(session: WindowSession) -> None:
+    """Load the SDK only after local selection and confirmation."""
+    from computer_use_agent import window_mcp  # noqa: PLC0415 -- delay SDK.
+
+    await window_mcp.serve(session)
 
 
 def _entries(entries: tuple[PickerEntry, ...], maximum: int) -> None:

@@ -13,6 +13,8 @@ private final class Fixture: WindowPort, @unchecked Sendable {
     var writes = 0
     var reads = 0
     var clears = 0
+    var waits = 0
+    var animating = false
     var ack = true
     var barrier = 0
     var lateRead = 0
@@ -30,7 +32,20 @@ private final class Fixture: WindowPort, @unchecked Sendable {
             reached.signal()
             resume.wait()
         }
-        return replies.removeFirst()
+        let next = replies.removeFirst()
+        if reads == 3 && animating && waits == 0 { return .ready }
+        return next
+    }
+
+    func settle(milliseconds: Int, cancellation: DispatchSemaphore) {
+        dispatchPrecondition(condition: .notOnQueue(.main))
+        precondition(milliseconds == 350 && writes == 1 && reads == 2 && waits == 0)
+        waits += 1
+        if barrier == -1 {
+            reached.signal()
+            cancellation.wait()
+        }
+        clock = lateRead == -1 ? 15 : clock + Double(milliseconds) / 1000
     }
 
     func minimize() -> Bool {
@@ -51,10 +66,12 @@ struct WindowActionChecks {
         typealias Result = WindowAction.Result
         func check(_ replies: [WindowObservation], _ expected: Result, writes: Int = 0,
                    ack: Bool = true, start: Double = 5, click: Double = 6,
-                   lateRead: Int = 0, plan: WindowPlan = .safari) async {
+                   lateRead: Int = 0, animating: Bool = false,
+                   expectedWaits: Int? = nil, plan: WindowPlan = .safari) async {
             let fake = Fixture(replies)
             fake.clock = start
             fake.ack = ack
+            fake.animating = animating
             fake.lateRead = lateRead
             let action = WindowAction(port: fake, now: { fake.clock })
             let actual: Result = await withCheckedContinuation { done in
@@ -71,7 +88,8 @@ struct WindowActionChecks {
                     action.confirm(token, generation: 1)
                 }
             }
-            precondition(actual == expected && !action.busy)
+            precondition(actual == expected && !action.busy, "Expected \(expected), got \(actual)")
+            if let expectedWaits { precondition(fake.waits == expectedWaits) }
             precondition(fake.writes == writes && fake.replies.isEmpty)
             precondition(fake.clears == (replies.isEmpty ? 0 : 1))
         }
@@ -90,12 +108,18 @@ struct WindowActionChecks {
             await check([.ready, .ready, .minimized], .verified, writes: 1,
                         start: start, click: expiry.nextDown)
         }
-        await check([.ready, .ready, .minimized], .unknown, writes: 1, ack: false)
+        await check([.ready, .ready, .minimized], .verified, writes: 1,
+                    click: 14.649, animating: true, expectedWaits: 1)
+        await check([.ready, .ready, .minimized], .verified, writes: 1,
+                    click: 14.65, expectedWaits: 0)
+        await check([.ready, .ready], .unknown, writes: 1, lateRead: -1, expectedWaits: 1)
+        await check([.ready, .ready, .minimized], .unknown, writes: 1, ack: false,
+                    expectedWaits: 0)
         await check([.ready, .ready, .minimized], .unknown, writes: 1, lateRead: 3)
         for failure in [WindowObservation.ready, .denied, .unavailable] {
             await check([.ready, .ready, failure], .unknown, writes: 1)
         }
-        for barrier in [2, 3] {
+        for barrier in [2, 3, -1] {
             let fake = Fixture([.ready, .ready, .unavailable])
             fake.barrier = barrier
             let action = WindowAction(port: fake, now: { 5 })
@@ -105,14 +129,15 @@ struct WindowActionChecks {
                     action.confirm(token, generation: 1)
                     fake.reached.wait()
                     let sent = action.stop { done.resume() }
-                    precondition(sent == (barrier == 3) && action.busy)
+                    precondition(sent == (barrier != 2) && action.busy)
                     action.prepare(.calculator, generation: 2, deadline: 30) {
                         precondition($0 == .unavailable)
                     }
                     fake.resume.signal()
                 }
             }
-            precondition(!action.busy && fake.writes == barrier - 2 && fake.clears == 1)
+            precondition(!action.busy && fake.writes == (barrier == 2 ? 0 : 1) && fake.clears == 1)
+            if barrier == -1 { precondition(fake.reads == 2) }
         }
         alarm(0)
     }

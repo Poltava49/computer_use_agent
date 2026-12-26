@@ -9,6 +9,12 @@ extension TrialPlanner {
             completion(nil)
             return
         }
+        #if FAST_RESPONSE
+        if FastResponse.enabled {
+            fast.start(request) { completion($0.flatMap(WindowPlan.init(rawValue:))) }
+            return
+        }
+        #endif
         let prompt = """
         <|turn>user
         Выбери одну метку для просьбы свернуть окно.
