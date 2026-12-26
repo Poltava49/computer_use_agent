@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Protocol, TypeVar
 from unittest.mock import patch
 
+from picker_platform import picker_platform
 from window_picker_ffi import FakeAPI
 
 import computer_use_agent.window_picker_cli as cli
@@ -185,10 +186,9 @@ class Harness:
     def run(self) -> None:
         code = 1
         try:
-            with self.stack:
+            with self.stack, picker_platform():
                 self.stack.enter_context(patch.object(cli, "_catalog", self.catalog))
                 self.stack.enter_context(patch.object(cli, "_terminal", self.terminal))
-                self.stack.enter_context(patch.object(sys, "platform", "darwin"))
                 self.stack.enter_context(
                     patch.object(sys, "argv", ["picker", "--allow-local-window-picker"])
                 )
