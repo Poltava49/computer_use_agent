@@ -109,7 +109,7 @@ final class TrialSpeech {
         let audio = TrialAudio()
         audio.request.requiresOnDeviceRecognition = true
         audio.request.shouldReportPartialResults = true
-        audio.request.contextualStrings = ["Саманта", "открой Safari"]
+        audio.request.contextualStrings = ["Саманта", "открой Safari", "открой Сафари"]
         recognizer.queue = .main
         task = recognizer.recognitionTask(with: audio.request) { [weak self] result, error in
             guard let self, self.active(id) else { return }
@@ -144,8 +144,8 @@ final class TrialSpeech {
             complete(.finalText(text))
             return
         }
-        let token = pause.arm(now: ProcessInfo.processInfo.systemUptime)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        let token = pause.arm(now: ProcessInfo.processInfo.systemUptime, partial: text)
+        DispatchQueue.main.asyncAfter(deadline: .now() + pause.delay) { [weak self] in
             guard let self, self.active(id),
                   self.pause.consume(token, now: ProcessInfo.processInfo.systemUptime),
                   let audio = self.audio else { return }
