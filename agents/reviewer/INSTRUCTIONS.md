@@ -26,3 +26,6 @@
 До кода передай оркестратору `approval` с reviewer, version, approved.
 Для итогового решения передай интегратору reviewer, review_sha и approved
 для `final`. При отказе укажи AC, контрпример и нужную правку авторам.
+
+До приёмки документов требуй успешный `agents.pipeline review STATE`
+по [порядку передачи](../../AGENTS.md).

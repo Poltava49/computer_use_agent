@@ -7,7 +7,7 @@
 Запусти из корня проекта. Замени учебный файл на снимок своей задачи.
 
 ```sh
-uv run --locked python -m agents reviewer agents/example.json
+uv run --locked python -m agents.pipeline review agents/example.json
 ```
 
 В Python передай загруженный объект JSON как `data` в
@@ -15,6 +15,8 @@ uv run --locked python -m agents reviewer agents/example.json
 
 CLI возвращает код 0, JSON с `ok=true` и поле `version`.
 Отказ — ненулевой код и JSON с `ok=false` и причиной в `error`.
-Чтение локальное, без записи и сети. Сверь доказательства с источниками.
+Перед чтением состояния CLI запускает `make lint-docs`.
+При ошибке оформления верни документы автору. Сверь текст с STATE.
+Python-функция проверяет только состояние. Сверь доказательства с источниками.
 Для итогового ревью сверяй коммит вручную. Поля решения в `final`
 проверяет интегратор после получения результата CI.
