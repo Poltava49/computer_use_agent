@@ -8,6 +8,7 @@ from typing import Protocol, cast
 from uuid import uuid4
 
 from computer_use_agent import Status
+from computer_use_agent._workers import _consume
 from computer_use_agent.contracts import ActionResult, SetCheckedRequest
 
 _TTL = 10.0
@@ -307,9 +308,3 @@ class Session:
         finally:
             cancel_task.cancel()
             cancel_task.add_done_callback(_consume)
-
-
-def _consume(task: asyncio.Task[bool]) -> None:
-    """Retrieve late exceptions without changing the published terminal result."""
-    if not task.cancelled():
-        task.exception()

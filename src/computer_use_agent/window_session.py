@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from typing import Never, Protocol
 
+from computer_use_agent._workers import _consume
 from computer_use_agent.window_contracts import (
     NativeTree,
     WindowReadError,
@@ -125,8 +126,3 @@ class WindowSession:
                 _error("internal_error")
         if cancelled:
             raise asyncio.CancelledError
-
-
-def _consume(future: asyncio.Future[NativeTree]) -> None:
-    if not future.cancelled():
-        future.exception()

@@ -8,6 +8,7 @@ from typing import Protocol, cast
 from uuid import uuid4
 
 from computer_use_agent import Status
+from computer_use_agent._workers import _consume
 from computer_use_agent.application_launch_contracts import (
     LaunchOffer,
     LaunchRequest,
@@ -220,11 +221,6 @@ def _result(reason: str, *, sent: bool = False) -> LaunchResult:
     return LaunchResult(
         status=status, verified=status is Status.COMPLETED, effect=effect, reason=reason
     )
-
-
-def _consume(task: asyncio.Task[object]) -> None:
-    if not task.cancelled():
-        task.exception()
 
 
 class LaunchSession(_Private):

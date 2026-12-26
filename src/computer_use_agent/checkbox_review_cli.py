@@ -11,6 +11,7 @@ import termios
 import time
 from typing import Never, Self, cast
 
+from computer_use_agent._workers import _worker
 from computer_use_agent.checkbox_catalog_native import CatalogEntry
 from computer_use_agent.checkbox_review import (
     CheckboxReview,
@@ -18,7 +19,6 @@ from computer_use_agent.checkbox_review import (
     ReviewPreview,
 )
 from computer_use_agent.lifecycle import ShutdownError, stop_event, supervise
-from computer_use_agent.macos import _worker
 from computer_use_agent.mcp_stdio import serve
 from computer_use_agent.selected_checkbox import (
     Native,

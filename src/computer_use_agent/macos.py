@@ -5,11 +5,11 @@
 import asyncio
 import threading
 import time
-from collections.abc import Callable
-from contextvars import copy_context
 from typing import Protocol
 from uuid import uuid4
 
+from computer_use_agent._workers import _consume
+from computer_use_agent._workers import _worker as _worker  # noqa: PLC0414 -- explicit re-export for typed fixture imports.
 from computer_use_agent.execution import Reading, Session
 
 
@@ -80,31 +80,6 @@ class Selection:
         return True
 
 
-async def _worker(call: Callable[[], object]) -> object:
-    # The retained worker must outlive even repeated direct cancellation.
-    task = asyncio.get_running_loop().run_in_executor(None, copy_context().run, call)
-    cancelled = False
-    while True:
-        try:
-            value = await asyncio.shield(task)
-            break
-        except asyncio.CancelledError:
-            cancelled = True
-            if task.done():
-                try:
-                    value = task.result()
-                except Exception:  # noqa: BLE001 -- cancellation owns terminal outcome.
-                    raise asyncio.CancelledError from None
-                break
-        except Exception:
-            if cancelled:
-                raise asyncio.CancelledError from None
-            raise
-    if cancelled:
-        raise asyncio.CancelledError
-    return value
-
-
 class ReadPort:
     """Independent read-only capability, without cached values."""
 
@@ -170,9 +145,3 @@ class MacSession:
         self.session = Session(
             self.reader, self.verifier, self.writer, selection, time.monotonic
         )
-
-
-def _consume[T](task: asyncio.Future[T]) -> None:
-    """Consume late read failures while retained workers finish safely."""
-    if not task.cancelled():
-        task.exception()
