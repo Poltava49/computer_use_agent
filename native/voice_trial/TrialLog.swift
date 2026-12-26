@@ -25,6 +25,7 @@ enum TrialLog {
         case pauseElapsed = "pause_elapsed"
         case speechEmptyPartial = "speech_empty_partial"
         case speechFirstPartial = "speech_first_partial"
+        case speechRetry = "speech_retry"
         case speechEmptyFinal = "speech_empty_final"
         case speechFinal = "speech_final"
         case speechFailed = "speech_failed"
