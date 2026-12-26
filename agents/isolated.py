@@ -4,9 +4,11 @@
 import os
 import re
 import shutil
+import signal
 import subprocess  # nosec B404
 import sys
 import tempfile
+from contextlib import suppress
 from pathlib import Path
 
 
@@ -81,12 +83,25 @@ def _run(tree: Path) -> None:
     env = _environment()
     env["UV_PROJECT_ENVIRONMENT"] = str(tree / ".venv")
     # The caller selects a trusted commit for this fixed target.
-    subprocess.run(  # noqa: S603  # nosec B603
-        [_executable("make", env), "check"],
-        cwd=tree,
-        env=env,
-        check=True,
-    )
+    command = [_executable("make", env), "check"]
+    with subprocess.Popen(  # noqa: S603  # nosec B603
+        command, cwd=tree, env=env, start_new_session=True
+    ) as process:
+        try:
+            code = process.wait()
+        except KeyboardInterrupt:
+            # Give Make time to reap its jobs before removing the checkout.
+            with suppress(ProcessLookupError):
+                os.killpg(process.pid, signal.SIGINT)
+            try:
+                process.wait(timeout=15)
+            except (subprocess.TimeoutExpired, KeyboardInterrupt):
+                with suppress(ProcessLookupError):
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+            raise
+        if code:
+            raise subprocess.CalledProcessError(code, command)
 
 
 def check(sha: str) -> None:

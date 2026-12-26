@@ -70,8 +70,8 @@ def test_interrupt_drains_make_before_removing_worktree() -> None:
     with (
         patch.object(isolated, "_git", git),
         patch.object(isolated, "_verify"),
-        patch.object(isolated.subprocess, "Popen") as launch,
-        patch.object(isolated.os, "killpg") as notify,
+        patch("agents.isolated.subprocess.Popen") as launch,
+        patch("agents.isolated.os.killpg") as notify,
     ):
         process = launch.return_value
         process.__enter__.return_value = process
