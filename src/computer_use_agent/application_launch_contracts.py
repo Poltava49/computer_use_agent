@@ -3,13 +3,12 @@
 """Closed data contracts for independently verified application launch outcomes."""
 
 from dataclasses import dataclass
-from uuid import RFC_4122, UUID
 
 from computer_use_agent import Status
+from computer_use_agent._identifiers import is_canonical_uuid4
 
 _ERROR = "Invalid contract"
 _TTL_MS = 10000
-_UUID_VERSION = 4
 
 
 def _fields(value: object, names: set[str]) -> dict[str, object]:
@@ -26,21 +25,6 @@ def _arguments(
     return _fields(dict(zip(names, args, strict=False)) | kwargs, set(names))
 
 
-def _identifier(value: str) -> None:
-    if type(value) is not str:
-        raise ValueError(_ERROR)
-    try:
-        parsed = UUID(value)
-    except ValueError:
-        raise ValueError(_ERROR) from None
-    if (
-        parsed.version != _UUID_VERSION
-        or parsed.variant != RFC_4122
-        or str(parsed) != value
-    ):
-        raise ValueError(_ERROR)
-
-
 @dataclass(frozen=True, init=False)
 class LaunchRequest:
     """Request use of one locally granted opaque launch capability."""
@@ -51,9 +35,8 @@ class LaunchRequest:
         """Validate the complete argument shape without exposing rejected input."""
         data = _arguments(args, kwargs, ("launch_id",))
         launch_id = data["launch_id"]
-        if type(launch_id) is not str:
+        if not is_canonical_uuid4(launch_id):
             raise ValueError(_ERROR)
-        _identifier(launch_id)
         object.__setattr__(self, "launch_id", launch_id)
 
     @classmethod
@@ -81,9 +64,12 @@ class LaunchOffer:
         """Validate fields without starting or extending a lifetime."""
         data = _arguments(args, kwargs, ("launch_id", "ttl_ms"))
         launch_id, ttl_ms = data["launch_id"], data["ttl_ms"]
-        if type(launch_id) is not str or type(ttl_ms) is not int or ttl_ms != _TTL_MS:
+        if (
+            type(ttl_ms) is not int
+            or ttl_ms != _TTL_MS
+            or not is_canonical_uuid4(launch_id)
+        ):
             raise ValueError(_ERROR)
-        _identifier(launch_id)
         object.__setattr__(self, "launch_id", launch_id)
         object.__setattr__(self, "ttl_ms", ttl_ms)
 

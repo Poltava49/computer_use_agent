@@ -4,7 +4,9 @@
 import json
 from dataclasses import dataclass
 from typing import Never
-from uuid import RFC_4122, UUID, uuid4
+from uuid import uuid4
+
+from computer_use_agent._identifiers import is_canonical_uuid4
 
 _ROLES = {"window", "group", "button", "text_field", "checkbox", "other"}
 _REASONS = {
@@ -22,7 +24,6 @@ _MAX_CHILDREN = 16
 _MAX_DEPTH = 4
 _MAX_BYTES = 32768
 TTL_MS = 10000
-_UUID_VERSION = 4
 
 
 def _invalid() -> Never:
@@ -119,17 +120,7 @@ class WindowSnapshot:
             _invalid()
         identifiers = (self.snapshot_id, *self.element_ids)
         for value in identifiers:
-            if type(value) is not str:
-                _invalid()
-            try:
-                parsed = UUID(value)
-            except ValueError:
-                _invalid()
-            if (
-                parsed.version != _UUID_VERSION
-                or parsed.variant != RFC_4122
-                or str(parsed) != value
-            ):
+            if not is_canonical_uuid4(value):
                 _invalid()
         if len(set(identifiers)) != len(identifiers):
             _invalid()
