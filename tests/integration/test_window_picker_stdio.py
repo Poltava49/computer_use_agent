@@ -134,13 +134,31 @@ async def sdk_initialize(
 
 
 async def sdk_shutdown(child: Process, shutdown: str) -> None:
+    status: int | None
     assert child.stdin is not None
     if shutdown == "eof":
         await child.stdin.aclose()
     else:
         os.kill(child.pid, signal.SIGTERM)
-    async with asyncio.timeout(2):
-        assert await child.wait() == (0 if shutdown == "eof" else _TERM_EXIT)
+    try:
+        async with asyncio.timeout(2):
+            status = await child.wait()
+    except TimeoutError:
+        status = child.returncode
+        code = "deadline"
+    else:
+        if status == (0 if shutdown == "eof" else _TERM_EXIT):
+            return
+        code = "wrong_exit"
+    evidence = json.dumps(
+        {
+            "phase": "shutdown",
+            "mode": "eof" if shutdown == "eof" else "term",
+            "code": code,
+            "exit_code": status,
+        }
+    )
+    raise AssertionError(evidence)
 
 
 @pytest.mark.parametrize("deadline", [False, True])
