@@ -26,6 +26,7 @@ def main() -> int:
     assert len(event) == 1
     fixture = (
         """import Foundation
+import OSLog
 enum TrialLog {
 """
         + event[0]
@@ -42,6 +43,8 @@ final class Planner {
 }
 @MainActor final class Trial {
     struct Launch { let generation = 7 }
+    struct Speech { func responseMilliseconds() -> Int? { nil } }
+    let speech = Speech()
     let launch = Launch()
     let planner = Planner()
     let heard = Label(), status = Label()
