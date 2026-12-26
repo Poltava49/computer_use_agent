@@ -9,24 +9,24 @@ private final class TrialAudio {
     private let lock = NSLock()
     private var open = true
     let request = SFSpeechAudioBufferRecognitionRequest()
-    private let replay: TrialReplay
+    private let replay: TrialReplay?
 
-    init(format: AVAudioFormat) {
-        replay = TrialReplay(format: format)
+    init(format: AVAudioFormat, mayReplay: Bool) {
+        replay = mayReplay ? TrialReplay(format: format) : nil
     }
 
     func takeRecording() -> AVAudioPCMBuffer? {
         lock.lock()
         defer { lock.unlock() }
         guard !open else { return nil }
-        return replay.take()
+        return replay?.take()
     }
 
     func append(_ buffer: AVAudioPCMBuffer, until deadline: TimeInterval) {
         lock.lock()
         defer { lock.unlock() }
         if open && ProcessInfo.processInfo.systemUptime < deadline {
-            replay.append(buffer)
+            replay?.append(buffer)
             request.append(buffer)
         }
     }
@@ -49,6 +49,7 @@ final class TrialSpeech {
     }
 
     private var generation: UUID?
+    private var mayReplay = true
     private var attempt = 0
     private var deadline: TimeInterval = 0
     private var emit: ((Event) -> Void)?
@@ -64,13 +65,14 @@ final class TrialSpeech {
     func awaitRetryExit(_ done: @escaping () -> Void) { whisper.stop(onExit: done) }
     private var retry = TrialRetry<AVAudioPCMBuffer>()
 
-    func start(deadline: TimeInterval, attempt: Int, _ callback: @escaping (Event) -> Void) {
+    func start(deadline: TimeInterval, attempt: Int, mayReplay: Bool = true, _ callback: @escaping (Event) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard generation == nil else { return }
         let id = UUID()
         generation = id
         self.deadline = deadline
         self.attempt = attempt
+        self.mayReplay = mayReplay
         loggedEmptyPartial = false
         loggedNonemptyPartial = false
         emit = callback
@@ -137,7 +139,7 @@ final class TrialSpeech {
             complete(.failed("Микрофон недоступен."))
             return
         }
-        let audio = TrialAudio(format: format)
+        let audio = TrialAudio(format: format, mayReplay: mayReplay)
         recognize(audio.request, using: recognizer, id: id)
         self.audio = audio
         self.engine = engine
@@ -212,6 +214,10 @@ final class TrialSpeech {
         if result.isFinal {
             guard !TrialPause.isEmpty(text) else {
                 log(.speechEmptyFinal)
+                guard mayReplay else {
+                    complete(.finalText(""))
+                    return
+                }
                 if retryAfterPause() { return }
                 complete(.failed("Распознаватель вернул пустой текст. Повторите пробу."))
                 return
@@ -221,6 +227,8 @@ final class TrialSpeech {
             return
         }
         guard let token = pause.armPartial(now: ProcessInfo.processInfo.systemUptime, partial: text) else {
+            // Empty revisions can retract a previous wake without resetting the pause.
+            if !mayReplay { emit?(.partial("")) }
             if !loggedEmptyPartial {
                 log(.speechEmptyPartial)
                 loggedEmptyPartial = true

@@ -36,6 +36,11 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let buttons = NSStackView()
     private let speech = TrialSpeech()
     private let waves = WavePanel()
+    private var wake = WakeSession()
+    private var listeningItem: NSStatusItem?
+    private lazy var waitButton = NSButton(
+        title: "Ждать Саманту в фоне · до 20 проб", target: self, action: #selector(waitForWake)
+    )
     private let status = NSTextField(wrappingLabelWithString: "Готова к голосовой пробе.")
     private lazy var startButton = NSButton(title: "Начать", target: self, action: #selector(start))
     private lazy var stopButton = NSButton(title: "Стоп", target: self, action: #selector(stop))
@@ -59,6 +64,12 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         buttons.orientation = .horizontal
         buttons.addArrangedSubview(startButton)
         buttons.addArrangedSubview(stopButton)
+        buttons.addArrangedSubview(waitButton)
+        waitButton.toolTip = "Микрофон будет слушать в фоне локально. Стоп — в окне или строке меню."
+        let notifications = NSWorkspace.shared.notificationCenter
+        for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
+            notifications.addObserver(self, selector: #selector(suspendWake(_:)), name: name, object: nil)
+        }
         draft.scroll.translatesAutoresizingMaskIntoConstraints = false
         preview.isEditable = false
         preview.isRichText = false
@@ -145,7 +156,28 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         stop()
     }
 
+    @objc private func suspendWake(_ notification: Notification) {
+        if wake.enabled { stop() }
+    }
+
+    @objc private func waitForWake() {
+        guard canStart, wake.begin(mode: mode.indexOfSelectedItem) else { return }
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        guard let button = item.button else {
+            NSStatusBar.system.removeStatusItem(item)
+            wake = WakeSession()
+            status.stringValue = "Не удалось показать кнопку остановки."
+            return
+        }
+        listeningItem = item
+        button.title = "Саманта · Стоп"
+        button.target = self
+        button.action = #selector(stop)
+        start()
+    }
+
     @objc private func updateConsent() {
+        waitButton.isHidden = mode.indexOfSelectedItem <= 0
         draft.scroll.isHidden = mode.indexOfSelectedItem != 2
         example.stringValue = mode.indexOfSelectedItem == 2
             ? "«Саманта, перенеси встречу на пятницу»"
@@ -180,6 +212,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         log(.started)
         status.stringValue = "Запрашиваю доступ к микрофону…"
         startButton.isEnabled = false
+        waitButton.isHidden = true
         stopButton.isEnabled = true
         timeout = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
@@ -187,7 +220,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.expire()
             }
         }
-        speech.start(deadline: expiry, attempt: expected) { [weak self] event in
+        speech.start(deadline: expiry, attempt: expected, mayReplay: wake.mayReplay) { [weak self] event in
             guard let self, self.active(expected) else { return }
             self.receive(event)
         }
@@ -201,6 +234,10 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func expire() {
+        if wake.canRotate && recording {
+            finish("Сеанс ожидания завершён.", outcome: .silence)
+            return
+        }
         log(launch.sent ? .timedOutAfterRequest : .timedOut)
         finish(launch.sent ? "Результат открытия приложения неизвестен." : "Время пробы истекло.")
     }
@@ -214,9 +251,18 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .listening:
             log(.listening)
             recording = true
-            status.stringValue = "Произнесите команду."
+            wake.listening()
+            status.stringValue = wake.enabled
+                ? "Микрофон включён. Жду «Саманта» в фоне. Для отключения нажмите «Стоп»."
+                : "Произнесите команду."
         case .partial(let text):
             guard recording else { return }
+            if wake.enabled {
+                let addressed = wake.partial(text)
+                waves.setMode(addressed ? "listen" : "hidden")
+                status.stringValue = addressed ? "Слушаю поручение…" : "Микрофон включён. Жду «Саманта»."
+                return
+            }
             pending = (text, false)
             classifyNext()
         case .recognizing:
@@ -225,6 +271,15 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             status.stringValue = "Распознаю команду…"
         case .finalText(let text):
             hideWaves()
+            if wake.enabled {
+                guard wake.accepts(text) else {
+                    finish("Сеанс ожидания завершён.", outcome: .ignored)
+                    return
+                }
+                window?.deminiaturize(nil)
+                window?.makeKeyAndOrderFront(nil)
+                NSApp.activate(ignoringOtherApps: true)
+            }
             pending = (text, true)
             classifyNext()
         case .failed(let reason):
@@ -243,7 +298,8 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         finish(launch.sent ? "Запрос уже отправлен. Проверьте окно приложения." : "Проба остановлена.")
     }
 
-    private func finish(_ message: String, requestCompleted: Bool = false) {
+    private func finish(_ message: String, requestCompleted: Bool = false,
+                        outcome: WakeSession.Outcome = .stop) {
         let uncertain = windowAction.stop { [weak self] in
             guard let self else { return }
             self.startButton.isEnabled = self.canStart
@@ -273,6 +329,13 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         status.stringValue = uncertain ? "Результат неизвестен. Проверьте окно и перезапустите Саманту." : message
         startButton.isEnabled = canStart
         stopButton.isEnabled = false
+        if wake.advance(outcome, mode: mode.indexOfSelectedItem, available: canStart) {
+            start()
+        } else {
+            if let listeningItem { NSStatusBar.system.removeStatusItem(listeningItem) }
+            listeningItem = nil
+            waitButton.isHidden = mode.indexOfSelectedItem <= 0 || !mode.isEnabled
+        }
     }
 
     private func classifyNext() {
@@ -475,7 +538,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         case .alreadyMinimized: finish("Окно уже свёрнуто.")
         case .verified:
             log(.windowVerified)
-            finish("Проверено. Окно приложения " + plan.title + " свёрнуто.")
+            finish("Проверено. Окно приложения " + plan.title + " свёрнуто.", outcome: .confirmed)
         case .unknown: unknownWindowResult()
         }
     }
@@ -570,7 +633,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         switch result {
         case .verified:
             log(.draftVerified)
-            finish("Текст в черновике проверен.")
+            finish("Текст в черновике проверен.", outcome: .confirmed)
         case .alreadySet:
             log(.draftAlreadySet)
             finish("Текст уже совпадает. Запись не выполнялась.")
@@ -641,7 +704,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 guard self.active(expected), self.launch.sent else { return }
                 if error == nil, app?.bundleIdentifier == target.identifier {
                     self.log(target == .safari ? .safariAcknowledged : .appAcknowledged)
-                    self.finish("macOS обработала запрос. Проверьте окно приложения.", requestCompleted: true)
+                    self.finish("macOS обработала запрос. Проверьте окно приложения.", requestCompleted: true, outcome: .confirmed)
                 } else {
                     self.log(target == .safari ? .safariUnconfirmed : .appUnconfirmed, code: error.map { ($0 as NSError).code })
                     self.finish("macOS не подтвердила запрос. Проверьте окно приложения.")
