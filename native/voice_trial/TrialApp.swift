@@ -28,8 +28,8 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let consent = NSTextField(wrappingLabelWithString: "Нажатие «Начать» разрешает открыть Safari по голосовой команде.")
         let buttons = NSStackView(views: [startButton, stopButton])
         heard.textColor = .secondaryLabelColor
-        heard.maximumNumberOfLines = 3
-        heard.lineBreakMode = .byCharWrapping
+        heard.maximumNumberOfLines = 1
+        heard.lineBreakMode = .byTruncatingTail
         heard.isHidden = true
         let content = NSStackView(views: [title, example, consent, status, heard, buttons])
         content.orientation = .vertical
