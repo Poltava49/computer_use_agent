@@ -5,6 +5,12 @@ enum TrialLog {
     enum Event: String {
         case appStarted = "app_started"
         case appReady = "app_ready"
+        case planning, proposed, clarification, unsupported
+        case planningFailed = "planning_failed"
+        case appMissing = "app_missing"
+        case appRequested = "app_requested"
+        case appAcknowledged = "app_acknowledged"
+        case appUnconfirmed = "app_unconfirmed"
         case started
         case speechPermissionRequested = "speech_permission_requested"
         case speechPermissionDenied = "speech_permission_denied"
