@@ -59,6 +59,9 @@ final class TrialSpeech {
     private var loggedEmptyPartial = false
     private var loggedNonemptyPartial = false
     private var pause = TrialPause()
+    private let whisper = TrialWhisper()
+    var retryBusy: Bool { whisper.busy }
+    func awaitRetryExit(_ done: @escaping () -> Void) { whisper.stop(onExit: done) }
     private var retry = TrialRetry<AVAudioPCMBuffer>()
 
     func start(deadline: TimeInterval, attempt: Int, _ callback: @escaping (Event) -> Void) {
@@ -135,7 +138,7 @@ final class TrialSpeech {
             return
         }
         let audio = TrialAudio(format: format)
-        recognize(audio.request, using: recognizer, id: id, partials: true)
+        recognize(audio.request, using: recognizer, id: id)
         self.audio = audio
         self.engine = engine
         input.installTap(onBus: 0, bufferSize: 1024, format: format) { [deadline] buffer, _ in
@@ -153,10 +156,10 @@ final class TrialSpeech {
 
     private func recognize(
         _ request: SFSpeechAudioBufferRecognitionRequest, using recognizer: SFSpeechRecognizer,
-        id: UUID, partials: Bool
+        id: UUID
     ) {
         request.requiresOnDeviceRecognition = true
-        request.shouldReportPartialResults = partials
+        request.shouldReportPartialResults = true
         request.contextualStrings = ["Саманта", "открой Safari", "открой Сафари", "калькулятор"]
         recognizer.queue = .main
         task = recognizer.recognitionTask(with: request) { [weak self] result, error in
@@ -184,10 +187,17 @@ final class TrialSpeech {
         task = nil
         guard active(id) else { return true }
         log(.speechRetry)
-        let request = SFSpeechAudioBufferRecognitionRequest()
-        recognize(request, using: recognizer, id: id, partials: false)
-        request.append(recording)
-        request.endAudio()
+        whisper.start(recording, deadline: deadline) { [weak self] text in
+            guard let self, self.active(id) else { return }
+            guard let text else {
+                self.log(.whisperFailed)
+                self.complete(.failed("Не удалось распознать речь локально. Повторите пробу."))
+                return
+            }
+            self.log(.whisperFinal)
+            self.log(.speechFinal)
+            self.complete(.finalText(text))
+        }
         return true
     }
 
@@ -256,6 +266,7 @@ final class TrialSpeech {
     func stop() {
         dispatchPrecondition(condition: .onQueue(.main))
         generation = nil
+        whisper.stop()
         retry.clear()
         emit = nil
         stopCapture()
