@@ -1,0 +1,32 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/../../.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+project="$tmp/source tree"
+mkdir -p "$project/native" "$project/src/computer_use_agent"
+cp -R native/voice_trial "$project/native/"
+for module in __init__ voice_cycle voice_trial; do
+    cp "src/computer_use_agent/$module.py" "$project/src/computer_use_agent/"
+done
+"${1:-.venv/bin/python}" -I -m venv --without-pip "$project/.venv"
+app="$tmp/Moved Trial.app"
+built=$(sh "$project/native/voice_trial/build.sh")
+mv "$built" "$app"
+mv "$project" "$tmp/offline"
+codesign --verify --deep --strict "$app"
+resources="$app/Contents/Resources"
+python=$(cat "$resources/python-path")
+if [ ! -x "$python" ]; then
+    echo "Missing Python after moving the build tree" >&2
+    exit 1
+fi
+"$python" -I -S -B -c 'import sys; assert sys.version_info >= (3, 12)'
+check() {
+    reply=$(printf '%s' "$1" | PATH='' "$python" -I -S -B "$resources/classify.py")
+    test "$reply" = "$2"
+}
+check '{"text":"Привет","final":false}' hidden
+check '{"text":"Саманта","final":false}' listen
+check '{"text":"Саманта, открой Safari","final":true}' accepted
+check '{"text":"Samantha, открой Safari","final":true}' rejected
