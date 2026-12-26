@@ -12,12 +12,13 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let planner = TrialPlanner()
     private lazy var mode: NSPopUpButton = {
         let selector = NSPopUpButton()
-        selector.addItems(withTitles: ["Safari · проба", "Открыть приложение", "Черновик", "Свернуть окно"])
+        selector.addItems(withTitles: ["Safari · проба", "Открыть приложение", "Черновик", "Свернуть окно", "Автоматически"])
         selector.target = self
         selector.action = #selector(updateConsent)
         return selector
     }()
     private let windowAction = WindowAction()
+    private var usesAuto = false
     private var usesWindow = false
     private var windowProposal: (button: NSButton, token: UUID, generation: Int)?
     private var windowTimer: Timer?
@@ -73,9 +74,9 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         previewScroll.borderType = .bezelBorder
         previewScroll.translatesAutoresizingMaskIntoConstraints = false
         previewScroll.isHidden = true
-        if CommandLine.arguments.dropFirst().contains("--window-trial") {
-            mode.selectItem(at: 3)
-        }
+        let initial = VoiceMode.initial(Array(CommandLine.arguments.dropFirst()))
+        mode.selectItem(at: initial.rawValue)
+        mode.isHidden = initial == .automatic
         updateConsent()
         heard.textColor = .secondaryLabelColor
         heard.maximumNumberOfLines = 1
@@ -146,11 +147,13 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func updateConsent() {
-        draft.scroll.isHidden = mode.indexOfSelectedItem != 2
+        draft.scroll.isHidden = ![2, VoiceMode.automatic.rawValue].contains(mode.indexOfSelectedItem)
         example.stringValue = mode.indexOfSelectedItem == 2
             ? "«Саманта, перенеси встречу на пятницу»"
             : "«Саманта, открой Safari»"
         switch mode.indexOfSelectedItem {
+        case VoiceMode.automatic.rawValue:
+            consent.stringValue = "Попросите открыть или свернуть Safari или Калькулятор, либо изменить черновик ниже. Локальная модель получит текст черновика только для правки. Подтвердите действие."
         case 3:
             example.stringValue = "«Саманта, сверни Safari»"
             consent.stringValue = "Оставьте одно окно Safari или Калькулятора. Проверьте название приложения перед подтверждением."
@@ -170,6 +173,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func start() {
         guard canStart else { return }
         clearFeedback()
+        usesAuto = mode.indexOfSelectedItem == VoiceMode.automatic.rawValue
         usesPlanner = mode.indexOfSelectedItem != 0
         usesWindow = mode.indexOfSelectedItem == 3
         usesDraft = mode.indexOfSelectedItem == 2
@@ -306,6 +310,10 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 rejectRequest(text, reason: reason)
                 return
             }
+            if usesAuto {
+                planAuto(request, generation: expected)
+                return
+            }
             if usesWindow {
                 planWindow(request, generation: expected)
                 return
@@ -413,6 +421,41 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func planAuto(_ request: String, generation: Int) {
+        let baseline = window.flatMap { draft.read(in: $0) }
+        let revision = draft.revision
+        status.stringValue = "Выбираю действие…"
+        log(.planning)
+        planner.startAuto(request) { [weak self] plan in
+            guard let self, self.active(generation), self.usesAuto,
+                  let deadline = self.launch.deadline else { return }
+            switch plan {
+            case .openSafari: self.present(.safari, generation: generation)
+            case .openCalculator: self.present(.calculator, generation: generation)
+            case .minimizeSafari, .minimizeCalculator:
+                self.usesWindow = true
+                self.prepareWindow(plan == .minimizeSafari ? .safari : .calculator,
+                                   generation: generation, deadline: deadline)
+            case .editDraft:
+                guard let baseline, let window = self.window,
+                      let current = self.draft.read(in: window), revision == self.draft.revision,
+                      current.utf8.elementsEqual(baseline.utf8) else {
+                    self.finish("Черновик недоступен или изменился. Повторите поручение.")
+                    return
+                }
+                self.usesDraft = true
+                self.planDraft(request, generation: generation)
+            case .clarify:
+                self.log(.clarification)
+                self.finish("Уточните действие и цель.")
+            case .unsupported:
+                self.log(.unsupported)
+                self.finish("Попросите об одном доступном действии.")
+            case nil: self.present(nil, generation: generation)
+            }
+        }
+    }
+
     private func planWindow(_ request: String, generation: Int) {
         log(.planning)
         status.stringValue = "Определяю, какое окно свернуть…"
@@ -426,23 +469,27 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .clarify: self.finish("Уточните, какое окно свернуть.")
             case .unsupported: self.finish("В этом режиме можно свернуть Safari или Калькулятор.")
             case .safari, .calculator:
-                self.status.stringValue = "Проверяю окно…"
-                self.windowAction.prepare(plan, generation: generation, deadline: deadline) { [weak self] result in
-                    guard let self, self.launch.generation == generation else { return }
-                    if case .unknown = result {
-                        self.unknownWindowResult()
-                        return
-                    }
-                    if case .verified = result {
-                        guard self.launch.active(generation, now: ProcessInfo.processInfo.systemUptime) else {
-                            self.unknownWindowResult()
-                            return
-                        }
-                    }
-                    guard self.active(generation) else { return }
-                    self.showWindowResult(result, plan: plan, generation: generation)
+                self.prepareWindow(plan, generation: generation, deadline: deadline)
+            }
+        }
+    }
+
+    private func prepareWindow(_ plan: WindowPlan, generation: Int, deadline: TimeInterval) {
+        self.status.stringValue = "Проверяю окно…"
+        self.windowAction.prepare(plan, generation: generation, deadline: deadline) { [weak self] result in
+            guard let self, self.launch.generation == generation else { return }
+            if case .unknown = result {
+                self.unknownWindowResult()
+                return
+            }
+            if case .verified = result {
+                guard self.launch.active(generation, now: ProcessInfo.processInfo.systemUptime) else {
+                    self.unknownWindowResult()
+                    return
                 }
             }
+            guard self.active(generation) else { return }
+            self.showWindowResult(result, plan: plan, generation: generation)
         }
     }
 
@@ -491,7 +538,8 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func confirmWindow(_ sender: NSButton) {
-        guard usesWindow, mode.indexOfSelectedItem == 3, let proposal = windowProposal,
+        guard usesWindow, mode.indexOfSelectedItem == (usesAuto ? VoiceMode.automatic.rawValue : 3),
+              let proposal = windowProposal,
               sender === proposal.button, active(proposal.generation) else { return }
         clearWindowProposal()
         status.stringValue = "Проверяю результат…"
@@ -559,7 +607,8 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func confirmDraft(_ sender: NSButton) {
-        guard usesDraft, mode.indexOfSelectedItem == 2, let proposal = draftProposal,
+        guard usesDraft, mode.indexOfSelectedItem == (usesAuto ? VoiceMode.automatic.rawValue : 2),
+              let proposal = draftProposal,
               sender === proposal.button, active(proposal.generation), let session = draftSession,
               let window else { return }
         clearDraftProposal()
