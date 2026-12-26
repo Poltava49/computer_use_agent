@@ -20,6 +20,7 @@ struct Gate {
     let launch = (deadline: Optional<Double>.none, locked: false)
     struct Planner { let busy = false }
     struct Speech { let retryBusy: Bool }
+    let windowAction = Planner()
     let planner = Planner()
     let speech: Speech
     let classifier: Process? = nil
