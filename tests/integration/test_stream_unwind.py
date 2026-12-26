@@ -200,3 +200,25 @@ def test_interrupted_gate(*, expire: bool) -> None:
         assert MemoryObjectSendStream.send is original
 
     asyncio.run(run())
+
+
+def test_external_cancel_when_response_held() -> None:
+    async def run() -> None:
+        owner = asyncio.current_task()
+        assert owner is not None
+
+        class CancelOnHeld(asyncio.Event):
+            def set(self) -> None:
+                super().set()
+                assert owner is not None
+                owner.cancel()
+
+        gate = Gate(held=CancelOnHeld())
+        try:
+            await run_scenario(gate)
+        finally:
+            assert gate.held.is_set()
+            assert gate.release.is_set()
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run())
