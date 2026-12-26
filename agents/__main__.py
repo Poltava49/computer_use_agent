@@ -17,10 +17,10 @@ def _unique(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def main() -> int:
+def main(args: list[str] | None = None) -> int:
     """Fail closed without echoing paths or submitted data."""
     try:
-        role, filename = sys.argv[1:]
+        role, filename = sys.argv[1:] if args is None else args
         contents = Path(filename).read_text(encoding="utf-8")
         data = json.loads(contents, object_pairs_hook=_unique)
     except (OSError, ValueError, RecursionError, KeyboardInterrupt):

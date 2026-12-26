@@ -1,5 +1,5 @@
 UV := uv run --locked
-.PHONY: setup check format lint types unit integration coverage security
+.PHONY: setup check format lint lint-docs types unit integration coverage security
 
 setup:
 	uv sync --locked
@@ -7,10 +7,12 @@ setup:
 format:
 	$(UV) ruff format src tests agents
 
-lint:
+lint-docs:
+	$(UV) rumdl check README.md AGENTS.md specs .github agents
+
+lint: lint-docs
 	$(UV) ruff format --check src tests agents
 	$(UV) ruff check src tests agents
-	$(UV) rumdl check README.md AGENTS.md specs .github agents
 	@set -eu; for role in technical-writer architect developer tester reviewer integrator; do \
 		test -s "agents/$$role/INSTRUCTIONS.md"; \
 		test -s "agents/$$role/TOOLS.md"; \
