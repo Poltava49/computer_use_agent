@@ -112,13 +112,15 @@ async def run_scenario(gate: Gate) -> None:
                 gate.release.set()
                 await gate.finished.wait()
         except (anyio.BrokenResourceError, BaseExceptionGroup) as error:
-            if not closed or not gate.broken or not single_broken(error):
+            if not gate.broken or not single_broken(error):
                 outcome = "unexpected"
                 raise
             # AnyIO can surface only the transport failure while unwinding.
             # Its own cancellation has been balanced on task group exit.
             if owner.cancelling() > initial_cancellations or deadline.expired():
                 raise asyncio.CancelledError from error
+            if not closed:
+                raise
             outcome = "broken_resource"
     assert primary == Primary("initialize", held=True, cancelled=True, expired=False)
     assert closed
