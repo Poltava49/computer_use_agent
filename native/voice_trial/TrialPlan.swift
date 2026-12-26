@@ -14,16 +14,27 @@ enum TrialPlan: String {
 
     /// Keep the original wording of the request, excluding the wake word.
     static func request(_ text: String) -> String? {
-        guard text.utf8.count <= 4096, text.unicodeScalars.count <= 256 else { return nil }
+        try? entry(text).get()
+    }
+
+    enum Rejection: Error { case wrongWake, missingRequest }
+
+    static func entry(_ text: String) -> Result<String, Rejection> {
+        guard text.utf8.count <= 4096, text.unicodeScalars.count <= 256 else {
+            return .failure(.wrongWake)
+        }
         let phrase = text.trimmingCharacters(in: .whitespacesAndNewlines)
         let wake = "саманта"
-        guard phrase.prefix(wake.count).lowercased() == wake else { return nil }
+        guard phrase.prefix(wake.count).lowercased() == wake else { return .failure(.wrongWake) }
         let suffix = phrase.dropFirst(wake.count)
+        if suffix.isEmpty || suffix == "." { return .failure(.missingRequest) }
         guard let separator = suffix.first, separator.isWhitespace || separator == "," else {
-            return nil
+            return .failure(.wrongWake)
         }
         let command = suffix.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
-        guard command.rangeOfCharacter(from: .alphanumerics) != nil else { return nil }
-        return command
+        guard command.rangeOfCharacter(from: .alphanumerics) != nil else {
+            return .failure(.missingRequest)
+        }
+        return .success(command)
     }
 }

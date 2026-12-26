@@ -73,6 +73,9 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         previewScroll.borderType = .bezelBorder
         previewScroll.translatesAutoresizingMaskIntoConstraints = false
         previewScroll.isHidden = true
+        if CommandLine.arguments.dropFirst().contains("--window-trial") {
+            mode.selectItem(at: 3)
+        }
         updateConsent()
         heard.textColor = .secondaryLabelColor
         heard.maximumNumberOfLines = 1
@@ -296,8 +299,11 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         if final && usesPlanner {
-            guard let request = TrialPlan.request(text) else {
-                finish("Начните с «Саманта» и произнесите поручение.")
+            let request: String
+            switch TrialPlan.entry(text) {
+            case .success(let command): request = command
+            case .failure(let reason):
+                rejectRequest(text, reason: reason)
                 return
             }
             if usesWindow {
@@ -368,21 +374,36 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         heard.isHidden = true
     }
 
+    private func rejectRequest(_ text: String, reason: TrialPlan.Rejection?) {
+        let message: String
+        switch reason {
+        case .wrongWake:
+            log(.wrongWake)
+            message = "Начните с отдельного слова «Саманта» и произнесите поручение."
+        case .missingRequest:
+            log(.missingRequest)
+            message = "После «Саманта» произнесите поручение целиком."
+        case nil:
+            log(.commandRejected)
+            message = "Повторите команду целиком, начиная со слова «Саманта»."
+        }
+        let token = feedback.show(text, now: ProcessInfo.processInfo.systemUptime)
+        heard.stringValue = feedback.message
+        heard.isHidden = false
+        finish(message)
+        DispatchQueue.main.asyncAfter(deadline: .now() + TrialFeedback.lifetime) { [weak self] in
+            guard let self, self.feedback.expire(token, now: ProcessInfo.processInfo.systemUptime) else { return }
+            self.clearFeedback()
+        }
+    }
+
     private func classified(_ answer: String?, final: Bool, text: String) {
         switch (final, answer) {
         case (true, "accepted\n") where !usesPlanner:
             log(.commandAccepted)
             openApplication(.safari, generation: launch.generation)
         case (true, "rejected\n"):
-            log(.commandRejected)
-            let token = feedback.show(text, now: ProcessInfo.processInfo.systemUptime)
-            heard.stringValue = feedback.message
-            heard.isHidden = false
-            finish("Повторите команду целиком, начиная со слова «Саманта».")
-            DispatchQueue.main.asyncAfter(deadline: .now() + TrialFeedback.lifetime) { [weak self] in
-                guard let self, self.feedback.expire(token, now: ProcessInfo.processInfo.systemUptime) else { return }
-                self.clearFeedback()
-            }
+            rejectRequest(text, reason: nil)
         case (false, "listen\n"), (false, "hidden\n"):
             if recording { waves.setMode(answer == "listen\n" ? "listen" : "hidden") }
             classifyNext()

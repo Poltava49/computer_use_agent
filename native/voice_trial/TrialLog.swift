@@ -45,6 +45,8 @@ enum TrialLog {
         case classifierExitFailed = "classifier_exit_failed"
         case classifierInvalidOutput = "classifier_invalid_output"
         case commandAccepted = "command_accepted"
+        case wrongWake = "wrong_wake"
+        case missingRequest = "missing_request"
         case commandRejected = "command_rejected"
         case safariMissing = "safari_missing"
         case safariRequested = "safari_requested"
