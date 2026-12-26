@@ -165,6 +165,7 @@ class Harness:
             else:
                 closed = False
         data = {
+            "mcp_loaded": "mcp" in sys.modules,
             "refs_closed": not any(self.api.refs.values()),
             "fds_closed": closed,
             "fd_count": len(self.descriptors),
