@@ -10,7 +10,9 @@ if [ ! -x "$root/.venv/bin/python" ]; then
 fi
 
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/computer_use_agent"
-swiftc -warnings-as-errors -module-cache-path "$root/build/swift-cache" \
+mkdir -p "$root/build/swift-cache"
+cache=$(CDPATH= cd -P "$root/build/swift-cache" && pwd -P)
+swiftc -warnings-as-errors -module-cache-path "$cache" \
     "$source_dir"/*.swift -o "$app/Contents/MacOS/SamanthaVoiceTrial"
 cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
 cp "$source_dir/classify.py" "$app/Contents/Resources/classify.py"
