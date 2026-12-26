@@ -145,3 +145,47 @@ def test_gated_start(
         "unwind": unwind,
         "cleanup": cleanup,
     }
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"cleanup":"complete","x":NaN}',
+        '{"cleanup":"failed","cleanup":"complete"}',
+    ],
+)
+def test_invalid_cleanup_is_unknown(tmp_path: Path, raw: str) -> None:
+    cleanup = runpy.run_path(str(_HELPER))["cleanup"]
+    (tmp_path / "state.json").write_text(raw)
+    assert cleanup(tmp_path) == "unknown"
+
+
+def test_external_cancel_during_observation_error(tmp_path: Path) -> None:
+    probe = runpy.run_path(str(_HELPER))["Probe"](tmp_path)
+    (tmp_path / "fake.active").mkdir()
+
+    async def run() -> None:
+        owner = asyncio.current_task()
+        assert owner is not None
+        started = asyncio.Event()
+
+        async def runner() -> str:
+            started.set()
+            try:
+                await asyncio.Event().wait()
+                raise AssertionError
+            finally:
+                owner.cancel()
+                await asyncio.sleep(0)
+
+        task = asyncio.create_task(runner())
+        await started.wait()
+        with probe.annotate():
+            async with asyncio.timeout(15) as deadline:
+                await probe.cancel(task, deadline)
+
+    with pytest.raises(asyncio.CancelledError) as caught:
+        asyncio.run(run())
+    (note,) = caught.value.__notes__
+    assert json.loads(note)["primary"] == "error"
+    assert json.loads(note)["unwind"] == "cancelled"
