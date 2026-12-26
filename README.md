@@ -377,3 +377,28 @@ Bootstrap проверяет собственный PID и наблюдает cl
 [Нативная приёмка от 23.12.2026](specs/native-window-picker-smoke.md#результат-23122026)
 прошла три сценария на собственном стенде. Ограничения проверки указаны
 в отчёте; результат не означает поддержку всех приложений.
+
+## Журнал голосовой пробы на macOS
+
+Перед запуском пробы можно открыть поток событий в терминале.
+
+```sh
+/usr/bin/log stream --style compact --predicate \
+  'subsystem == "org.computer-use-agent.samantha-voice-trial" AND category == "trial"'
+```
+
+Чтобы посмотреть недавние попытки, используйте системный журнал.
+
+```sh
+/usr/bin/log show --last 15m --style compact --predicate \
+  'subsystem == "org.computer-use-agent.samantha-voice-trial" AND category == "trial"'
+```
+
+Сопоставляйте записи по PID приложения и номеру попытки `attempt`.
+Номер 0 относится к запуску приложения. `command_rejected` означает
+отказ классификатора принять команду. `safari_requested` означает
+отправку запроса в macOS. При `safari_acknowledged` macOS подтвердила
+обработку запроса. Наличие окна Safari проверяется отдельно.
+Запись содержит имя события и, при наличии, числовой код ошибки.
+События `cancelled_after_request` и `timed_out_after_request` означают,
+что итог открытия Safari неизвестен.

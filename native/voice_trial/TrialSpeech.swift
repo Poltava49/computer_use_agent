@@ -36,6 +36,7 @@ final class TrialSpeech {
     }
 
     private var generation: UUID?
+    private var attempt = 0
     private var deadline: TimeInterval = 0
     private var emit: ((Event) -> Void)?
     private var recognizer: SFSpeechRecognizer?
@@ -44,18 +45,21 @@ final class TrialSpeech {
     private var audio: TrialAudio?
     private var pause = TrialPause()
 
-    func start(deadline: TimeInterval, _ callback: @escaping (Event) -> Void) {
+    func start(deadline: TimeInterval, attempt: Int, _ callback: @escaping (Event) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard generation == nil else { return }
         let id = UUID()
         generation = id
         self.deadline = deadline
+        self.attempt = attempt
         emit = callback
         guard active(id) else { return }
+        log(.speechPermissionRequested)
         SFSpeechRecognizer.requestAuthorization { [weak self] status in
             DispatchQueue.main.async {
                 guard let self, self.active(id) else { return }
                 guard status == .authorized else {
+                    self.log(.speechPermissionDenied, code: status.rawValue)
                     self.complete(.failed("Разрешите распознавание речи в настройках macOS."))
                     return
                 }
@@ -67,14 +71,17 @@ final class TrialSpeech {
     private func authorizeMicrophone(_ id: UUID) {
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: "ru-RU")),
               recognizer.supportsOnDeviceRecognition else {
+            log(.localSpeechUnsupported)
             complete(.failed("На этом Mac недоступно локальное распознавание русской речи."))
             return
         }
         self.recognizer = recognizer
+        log(.microphonePermissionRequested)
         AVCaptureDevice.requestAccess(for: .audio) { [weak self] granted in
             DispatchQueue.main.async {
                 guard let self, self.active(id) else { return }
                 guard granted else {
+                    self.log(.microphonePermissionDenied)
                     self.complete(.failed("Разрешите доступ к микрофону в настройках macOS."))
                     return
                 }
@@ -96,13 +103,16 @@ final class TrialSpeech {
         guard let recognizer, recognizer.supportsOnDeviceRecognition,
               recognizer.isAvailable, SFSpeechRecognizer.authorizationStatus() == .authorized,
               AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+            log(.speechUnavailable)
             complete(.failed("Проверьте разрешения и доступность локального распознавания."))
             return
         }
+        log(.audioStarting)
         let engine = AVAudioEngine()
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         guard format.channelCount > 0, format.sampleRate > 0 else {
+            log(.invalidAudioFormat)
             complete(.failed("Микрофон недоступен."))
             return
         }
@@ -114,6 +124,7 @@ final class TrialSpeech {
         task = recognizer.recognitionTask(with: audio.request) { [weak self] result, error in
             guard let self, self.active(id) else { return }
             guard error == nil, let result else {
+                self.log(.speechFailed, code: error.map { ($0 as NSError).code })
                 self.complete(.failed("Не удалось распознать речь. Повторите пробу."))
                 return
             }
@@ -129,6 +140,7 @@ final class TrialSpeech {
             try engine.start()
             if active(id) { emit?(.listening) }
         } catch {
+            log(.audioStartFailed, code: (error as NSError).code)
             complete(.failed("Не удалось включить микрофон."))
         }
     }
@@ -137,10 +149,12 @@ final class TrialSpeech {
         guard result.isFinal || engine != nil else { return }
         let text = result.bestTranscription.formattedString
         guard text.unicodeScalars.count <= 256 else {
+            log(.inputTooLong)
             complete(.failed("Команда слишком длинная."))
             return
         }
         if result.isFinal {
+            log(.speechFinal)
             complete(.finalText(text))
             return
         }
@@ -149,11 +163,16 @@ final class TrialSpeech {
             guard let self, self.active(id),
                   self.pause.consume(token, now: ProcessInfo.processInfo.systemUptime),
                   let audio = self.audio else { return }
+            self.log(.pauseElapsed)
             self.stopCapture()
             audio.request.endAudio()
             if self.active(id) { self.emit?(.recognizing) }
         }
         emit?(.partial(text))
+    }
+
+    private func log(_ event: TrialLog.Event, code: Int? = nil) {
+        TrialLog.record(event, attempt: attempt, code: code)
     }
 
     private func stopCapture() {
