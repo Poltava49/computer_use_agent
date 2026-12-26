@@ -17,6 +17,9 @@ enum TrialLog {
         case audioStartFailed = "audio_start_failed"
         case listening
         case pauseElapsed = "pause_elapsed"
+        case speechEmptyPartial = "speech_empty_partial"
+        case speechFirstPartial = "speech_first_partial"
+        case speechEmptyFinal = "speech_empty_final"
         case speechFinal = "speech_final"
         case speechFailed = "speech_failed"
         case inputTooLong = "input_too_long"

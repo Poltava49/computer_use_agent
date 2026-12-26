@@ -7,6 +7,15 @@ struct TrialPause {
 
     private(set) var delay: TimeInterval = 1.5
 
+    static func isEmpty(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .controlCharacters.union(.whitespacesAndNewlines)).isEmpty
+    }
+
+    mutating func armPartial(now: TimeInterval, partial: String) -> UUID? {
+        guard !Self.isEmpty(partial) else { return nil }
+        return arm(now: now, partial: partial)
+    }
+
     mutating func arm(now: TimeInterval, partial: String = "") -> UUID {
         let word = partial.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         delay = ["саманта", "саманта,", "саманта."].contains(word) ? 5 : 1.5
