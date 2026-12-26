@@ -20,3 +20,16 @@ jobs:
         with:
           version: "0.11.13"
       - run: make check
+
+  native-voice:
+    runs-on: macos-14
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: sh tests/native/voice_trial/run-draft-checks.sh
+      - name: Compile voice application without microphone or model
+        run: >-
+          swiftc -warnings-as-errors -module-cache-path "$PWD/build/swift-cache"
+          native/voice_trial/*.swift -o build/SamanthaVoiceTrial
