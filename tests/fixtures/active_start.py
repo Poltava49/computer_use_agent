@@ -27,6 +27,17 @@ def marker(path: Path) -> str:
     return "present" if regular else "unknown"
 
 
+def reject_constant(value: str) -> None:
+    raise ValueError
+
+
+def unique_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError
+    return result
+
+
 def cleanup(root: Path) -> str:
     path = root / "state.json"
     if marker(path) != "present":
@@ -41,7 +52,11 @@ def cleanup(root: Path) -> str:
             os.close(fd)
         if len(raw) > _LIMIT:
             return "unknown"
-        data = json.loads(raw.decode())
+        data = json.loads(
+            raw.decode(),
+            parse_constant=reject_constant,
+            object_pairs_hook=unique_object,
+        )
     except (OSError, ValueError, RecursionError):
         return "unknown"
     if isinstance(data, dict) and data.get("cleanup") in ("complete", "failed"):
@@ -55,6 +70,19 @@ class Snapshot(NamedTuple):
     execution: str
     mcp: str
     active: str
+
+
+async def drain(task: asyncio.Task[str]) -> asyncio.CancelledError | None:
+    cancellation = None
+    if not task.done():
+        task.cancel()
+    # Defer cancellation only until the runner has settled and evidence is saved.
+    while not task.done():
+        try:
+            await asyncio.wait({task})
+        except asyncio.CancelledError as exc:
+            cancellation = exc
+    return cancellation
 
 
 class Probe:
@@ -103,15 +131,7 @@ class Probe:
             task.cancel()
             await asyncio.wait({task})
         finally:
-            if not task.done():
-                task.cancel()
-                # This path already carries the primary exception. A second
-                # cancellation must not detach the owned runner during teardown.
-                while not task.done():
-                    try:
-                        await asyncio.wait({task})
-                    except asyncio.CancelledError:
-                        continue
+            cancellation = await drain(task)
             if task.cancelled():
                 unwind = "cancelled"
             else:
@@ -124,4 +144,6 @@ class Probe:
                     "cleanup": cleanup(self.root),
                 }
             )
+            if cancellation is not None:
+                raise cancellation
         return task.result()
