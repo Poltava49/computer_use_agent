@@ -1,0 +1,24 @@
+#!/bin/sh
+set -eu
+
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
+source_dir="$root/native/voice_trial"
+app="$root/build/Samantha Voice Trial.app"
+if [ ! -x "$root/.venv/bin/python" ]; then
+    printf '%s\n' 'Сначала выполните uv sync --locked.' >&2
+    exit 1
+fi
+
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/computer_use_agent"
+swiftc -warnings-as-errors -module-cache-path "$root/build/swift-cache" \
+    "$source_dir"/*.swift -o "$app/Contents/MacOS/SamanthaVoiceTrial"
+cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
+cp "$source_dir/classify.py" "$app/Contents/Resources/classify.py"
+for module in __init__ voice_cycle voice_trial; do
+    cp "$root/src/computer_use_agent/$module.py" \
+        "$app/Contents/Resources/computer_use_agent/$module.py"
+done
+printf '%s' "$root/.venv/bin/python" > "$app/Contents/Resources/python-path"
+codesign --force --sign - "$app"
+codesign --verify --strict "$app"
+printf '%s\n' "$app"
