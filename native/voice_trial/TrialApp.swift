@@ -392,8 +392,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         guard let resources = Bundle.main.resourceURL,
-              let pythonPath = try? String(contentsOf: resources.appendingPathComponent("python-path"), encoding: .utf8),
-              pythonPath.hasPrefix("/"),
+              let python = TrialPython(resources: resources),
               let data = try? JSONSerialization.data(withJSONObject: ["text": text, "final": final]),
               data.count <= 4096 else {
             log(.classifierSetupFailed)
@@ -435,8 +434,8 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let process = Process()
         let input = Pipe()
         let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: pythonPath)
-        process.arguments = ["-I", "-B", resources.appendingPathComponent("classify.py").path]
+        process.executableURL = python.executable
+        process.arguments = python.arguments
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
