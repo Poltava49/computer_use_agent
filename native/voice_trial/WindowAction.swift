@@ -26,6 +26,7 @@ enum WindowObservation: Sendable { case ready, minimized, denied, unavailable }
 protocol WindowPort: AnyObject, Sendable {
     func observe(_ plan: WindowPlan) -> WindowObservation
     func minimize() -> Bool
+    func settle(milliseconds: Int, cancellation: DispatchSemaphore)
     func clear()
 }
 
@@ -81,6 +82,10 @@ private final class SystemWindowPort: WindowPort, @unchecked Sendable {
                                             kCFBooleanTrue) == .success
     }
 
+    func settle(milliseconds: Int, cancellation: DispatchSemaphore) {
+        _ = cancellation.wait(timeout: .now() + .milliseconds(milliseconds))
+    }
+
     func clear() { retained = nil }
 }
 
@@ -90,11 +95,14 @@ private final class WindowPermit: @unchecked Sendable {
     private var cancelled = false
     private var claimed = false
 
+    let cancellation = DispatchSemaphore(value: 0)
+    var isCancelled: Bool { lock.withLock { cancelled } }
     var sent: Bool { lock.withLock { claimed } }
 
     func cancel() -> Bool {
         lock.withLock {
             cancelled = true
+            cancellation.signal()
             return claimed
         }
     }
@@ -174,8 +182,18 @@ final class WindowAction {
             case .ready:
                 if gate.claim(before: expiry, now: now) {
                     let acknowledged = port.minimize()
-                    let observed = port.observe(plan)
-                    result = acknowledged && observed == .minimized ? .verified : .unknown
+                    // AX can still report the old value during the Dock animation.
+                    // Defer the single read only when the original permit allows it.
+                    let delay = 350
+                    if acknowledged && now() + Double(delay) / 1000 < expiry {
+                        port.settle(milliseconds: delay, cancellation: gate.cancellation)
+                    }
+                    if !gate.isCancelled && now() < expiry {
+                        let observed = port.observe(plan)
+                        result = acknowledged && observed == .minimized ? .verified : .unknown
+                    } else {
+                        result = .unknown
+                    }
                 } else {
                     result = .stale
                 }
