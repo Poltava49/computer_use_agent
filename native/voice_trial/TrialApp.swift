@@ -1,4 +1,5 @@
 import AppKit
+import OSLog
 
 private enum TrialTarget {
     case safari, calculator
@@ -206,6 +207,10 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private func log(_ event: TrialLog.Event, code: Int? = nil) {
+        if case .proposed = event, let ms = speech.responseMilliseconds() {
+            let logger = Logger(subsystem: "org.computer-use-agent.samantha-voice-trial", category: "trial")
+            logger.notice("event=voice_to_proposal ms=\(ms, privacy: .public)")
+        }
         TrialLog.record(event, attempt: launch.generation, code: code)
     }
 
@@ -604,10 +609,10 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             finish("Не удалось получить ответ локальной модели.")
             return
         }
-        log(.proposed)
         let button = NSButton(title: "Открыть " + target.title, target: self, action: #selector(confirm(_:)))
         proposal = (button, generation, target)
         buttons.addArrangedSubview(button)
+        log(.proposed)
         status.stringValue = "Подтвердите выбор или нажмите «Стоп»."
     }
 

@@ -12,7 +12,16 @@ fi
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/computer_use_agent"
 mkdir -p "$root/build/swift-cache"
 cache=$(CDPATH= cd -P "$root/build/swift-cache" && pwd -P)
-swiftc -warnings-as-errors -module-cache-path "$cache" \
+set --
+if [ "${FAST_RESPONSE:-0}" = 1 ]; then
+    llama=/opt/homebrew/opt/llama.cpp
+    ggml=/opt/homebrew/opt/ggml
+    clang++ -std=c++17 -O2 -Wall -Werror -I"$llama/include" -I"$ggml/include" \
+        -c "$source_dir/FastModel.cpp" -o "$root/build/FastModel.o"
+    set -- -D FAST_RESPONSE -import-objc-header "$source_dir/FastModel.h" \
+        "$root/build/FastModel.o" -L"$llama/lib" -L"$ggml/lib" -lllama -lggml -lc++
+fi
+swiftc "$@" -warnings-as-errors -module-cache-path "$cache" \
     "$source_dir"/*.swift -o "$app/Contents/MacOS/SamanthaVoiceTrial"
 cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
 cp "$source_dir/classify.py" "$app/Contents/Resources/classify.py"

@@ -30,7 +30,12 @@ final class TrialPlanner {
         }
     }
 
+    #if FAST_RESPONSE
+    let fast = FastResponse()
+    var busy: Bool { running != nil || fast.busy }
+    #else
     var busy: Bool { running != nil }
+    #endif
 
     func start(_ text: String, completion: @escaping (TrialPlan?) -> Void) {
         guard !busy, !text.isEmpty, text.unicodeScalars.count <= 256 else {
@@ -113,6 +118,9 @@ final class TrialPlanner {
     }
 
     func stop(onExit: (() -> Void)? = nil) {
+        #if FAST_RESPONSE
+        if fast.busy { fast.stop(onExit); return }
+        #endif
         guard let process = running else {
             onExit?()
             return
