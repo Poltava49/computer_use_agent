@@ -1,0 +1,52 @@
+import Foundation
+import OSLog
+
+enum TrialLog {
+    enum Event: String {
+        case appStarted = "app_started"
+        case appReady = "app_ready"
+        case started
+        case speechPermissionRequested = "speech_permission_requested"
+        case speechPermissionDenied = "speech_permission_denied"
+        case localSpeechUnsupported = "local_speech_unsupported"
+        case microphonePermissionRequested = "microphone_permission_requested"
+        case microphonePermissionDenied = "microphone_permission_denied"
+        case audioStarting = "audio_starting"
+        case speechUnavailable = "speech_unavailable"
+        case invalidAudioFormat = "invalid_audio_format"
+        case audioStartFailed = "audio_start_failed"
+        case listening
+        case pauseElapsed = "pause_elapsed"
+        case speechFinal = "speech_final"
+        case speechFailed = "speech_failed"
+        case inputTooLong = "input_too_long"
+        case classifierSetupFailed = "classifier_setup_failed"
+        case classifierStartFailed = "classifier_start_failed"
+        case classifierInputFailed = "classifier_input_failed"
+        case classifierExitFailed = "classifier_exit_failed"
+        case classifierInvalidOutput = "classifier_invalid_output"
+        case commandAccepted = "command_accepted"
+        case commandRejected = "command_rejected"
+        case safariMissing = "safari_missing"
+        case safariRequested = "safari_requested"
+        case safariAcknowledged = "safari_acknowledged"
+        case safariUnconfirmed = "safari_unconfirmed"
+        case cancelled
+        case cancelledAfterRequest = "cancelled_after_request"
+        case timedOut = "timed_out"
+        case timedOutAfterRequest = "timed_out_after_request"
+    }
+
+    private static let logger = Logger(
+        subsystem: "org.computer-use-agent.samantha-voice-trial",
+        category: "trial"
+    )
+
+    static func record(_ event: Event, attempt: Int = 0, code: Int? = nil) {
+        if let code {
+            logger.notice("event=\(event.rawValue, privacy: .public) attempt=\(attempt, privacy: .public) code=\(code, privacy: .public)")
+        } else {
+            logger.notice("event=\(event.rawValue, privacy: .public) attempt=\(attempt, privacy: .public)")
+        }
+    }
+}

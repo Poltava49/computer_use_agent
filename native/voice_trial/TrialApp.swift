@@ -55,6 +55,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         window.center()
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
+        TrialLog.record(.appReady)
     }
 
     func windowWillClose(_ notification: Notification) {
@@ -73,16 +74,17 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         launch.begin(now: ProcessInfo.processInfo.systemUptime)
         let expected = launch.generation
         guard let expiry = launch.deadline else { return }
+        log(.started)
         status.stringValue = "Запрашиваю доступ к микрофону…"
         startButton.isEnabled = false
         stopButton.isEnabled = true
         timeout = Timer.scheduledTimer(withTimeInterval: 30, repeats: false) { [weak self] _ in
             Task { @MainActor [weak self] in
                 guard let self, self.launch.generation == expected else { return }
-                self.finish(self.launch.sent ? "Результат открытия Safari неизвестен." : "Время пробы истекло.")
+                self.expire()
             }
         }
-        speech.start(deadline: expiry) { [weak self] event in
+        speech.start(deadline: expiry, attempt: expected) { [weak self] event in
             guard let self, self.active(expected) else { return }
             self.receive(event)
         }
@@ -91,13 +93,23 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func active(_ expected: Int) -> Bool {
         guard launch.generation == expected, launch.deadline != nil else { return false }
         if launch.active(expected, now: ProcessInfo.processInfo.systemUptime) { return true }
-        finish(launch.sent ? "Результат открытия Safari неизвестен." : "Время пробы истекло.")
+        expire()
         return false
+    }
+
+    private func expire() {
+        log(launch.sent ? .timedOutAfterRequest : .timedOut)
+        finish(launch.sent ? "Результат открытия Safari неизвестен." : "Время пробы истекло.")
+    }
+
+    private func log(_ event: TrialLog.Event, code: Int? = nil) {
+        TrialLog.record(event, attempt: launch.generation, code: code)
     }
 
     private func receive(_ event: TrialSpeech.Event) {
         switch event {
         case .listening:
+            log(.listening)
             recording = true
             status.stringValue = "Произнесите команду."
         case .partial(let text):
@@ -124,6 +136,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func stop() {
         guard launch.deadline != nil else { return }
+        log(launch.sent ? .cancelledAfterRequest : .cancelled)
         finish(launch.sent ? "Запрос уже отправлен. Проверьте Safari." : "Проба остановлена.")
     }
 
@@ -146,8 +159,12 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let expected = launch.generation
         guard active(expected) else { return }
         guard text.unicodeScalars.count <= 256 else {
-            if final { finish("Команда слишком длинная.") }
-            else { waves.setMode("hidden") }
+            if final {
+                log(.inputTooLong)
+                finish("Команда слишком длинная.")
+            } else {
+                waves.setMode("hidden")
+            }
             return
         }
         guard let resources = Bundle.main.resourceURL,
@@ -155,6 +172,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
               pythonPath.hasPrefix("/"),
               let data = try? JSONSerialization.data(withJSONObject: ["text": text, "final": final]),
               data.count <= 4096 else {
+            log(.classifierSetupFailed)
             finish("Не удалось проверить команду.")
             return
         }
@@ -176,15 +194,28 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.startButton.isEnabled = self.launch.deadline == nil && !self.launch.locked
                     return
                 }
+                if child.terminationStatus != 0 {
+                    self.log(.classifierExitFailed, code: Int(child.terminationStatus))
+                    self.finish("Проверка команды завершилась ошибкой.")
+                    return
+                }
                 self.classified(answer, final: final, text: text)
             }
         }
         classifier = process
         do {
             try process.run()
+        } catch {
+            classifier = nil
+            log(.classifierStartFailed, code: (error as NSError).code)
+            finish("Не удалось запустить проверку команды.")
+            return
+        }
+        do {
             try input.fileHandleForWriting.write(contentsOf: data)
             try input.fileHandleForWriting.close()
         } catch {
+            log(.classifierInputFailed, code: (error as NSError).code)
             if !process.isRunning { classifier = nil }
             try? input.fileHandleForWriting.close()
             finish("Не удалось запустить проверку команды.")
@@ -200,8 +231,10 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func classified(_ answer: String?, final: Bool, text: String) {
         switch (final, answer) {
         case (true, "accepted\n"):
+            log(.commandAccepted)
             openSafari()
         case (true, "rejected\n"):
+            log(.commandRejected)
             let token = feedback.show(text, now: ProcessInfo.processInfo.systemUptime)
             heard.stringValue = feedback.message
             heard.isHidden = false
@@ -214,6 +247,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             if recording { waves.setMode(answer == "listen\n" ? "listen" : "hidden") }
             classifyNext()
         default:
+            log(.classifierInvalidOutput)
             finish("Проверка команды завершилась ошибкой.")
         }
     }
@@ -224,6 +258,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let workspace = NSWorkspace.shared
         guard let url = workspace.urlForApplication(withBundleIdentifier: "com.apple.Safari"),
               Bundle(url: url)?.bundleIdentifier == "com.apple.Safari" else {
+            log(.safariMissing)
             finish("Safari не найден.")
             return
         }
@@ -233,12 +268,15 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             DispatchQueue.main.async {
                 guard self.active(expected), self.launch.sent else { return }
                 if error == nil, app?.bundleIdentifier == "com.apple.Safari" {
+                    self.log(.safariAcknowledged)
                     self.finish("macOS обработала запрос. Проверьте окно Safari.", requestCompleted: true)
                 } else {
+                    self.log(.safariUnconfirmed, code: error.map { ($0 as NSError).code })
                     self.finish("macOS не подтвердила запрос. Проверьте Safari.")
                 }
             }
         }
+        log(.safariRequested)
     }
 }
 
@@ -246,6 +284,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
 struct TrialApp {
     @MainActor
     static func main() {
+        TrialLog.record(.appStarted)
         let app = NSApplication.shared
         let trial = VoiceTrial()
         app.setActivationPolicy(.regular)
