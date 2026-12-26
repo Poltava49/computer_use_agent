@@ -13,6 +13,8 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var pending: (String, Bool)?
     private var classifier: Process?
     private var timeout: Timer?
+    private var feedback = TrialFeedback()
+    private let heard = NSTextField(wrappingLabelWithString: "")
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         let view = NSView()
@@ -25,7 +27,11 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         stopButton.keyEquivalent = "\u{1b}"
         let consent = NSTextField(wrappingLabelWithString: "Нажатие «Начать» разрешает открыть Safari по голосовой команде.")
         let buttons = NSStackView(views: [startButton, stopButton])
-        let content = NSStackView(views: [title, example, consent, status, buttons])
+        heard.textColor = .secondaryLabelColor
+        heard.maximumNumberOfLines = 1
+        heard.lineBreakMode = .byTruncatingTail
+        heard.isHidden = true
+        let content = NSStackView(views: [title, example, consent, status, heard, buttons])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 14
@@ -34,16 +40,17 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         NSLayoutConstraint.activate([
             content.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 28),
             content.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -28),
+            heard.widthAnchor.constraint(equalToConstant: 414),
             content.centerYAnchor.constraint(equalTo: view.centerYAnchor),
         ])
         let window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 470, height: 260),
+            contentRect: NSRect(x: 0, y: 0, width: 470, height: 325),
             styleMask: [.titled, .closable, .miniaturizable],
             backing: .buffered, defer: false
         )
         self.window = window
         window.delegate = self
-        window.title = "Голосовая проба"
+        window.title = "Саманта · Голосовая проба"
         window.contentView = view
         window.center()
         window.makeKeyAndOrderFront(nil)
@@ -51,6 +58,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
+        clearFeedback()
         stop()
         NSApp.terminate(nil)
     }
@@ -61,6 +69,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func start() {
         guard launch.deadline == nil, !launch.locked, classifier == nil else { return }
+        clearFeedback()
         launch.begin(now: ProcessInfo.processInfo.systemUptime)
         let expected = launch.generation
         guard let expiry = launch.deadline else { return }
@@ -167,7 +176,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     self.startButton.isEnabled = self.launch.deadline == nil && !self.launch.locked
                     return
                 }
-                self.classified(answer, final: final)
+                self.classified(answer, final: final, text: text)
             }
         }
         classifier = process
@@ -182,12 +191,25 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
-    private func classified(_ answer: String?, final: Bool) {
+    private func clearFeedback() {
+        feedback.clear()
+        heard.stringValue = ""
+        heard.isHidden = true
+    }
+
+    private func classified(_ answer: String?, final: Bool, text: String) {
         switch (final, answer) {
         case (true, "accepted\n"):
             openSafari()
         case (true, "rejected\n"):
-            finish("Команда не распознана.")
+            let token = feedback.show(text, now: ProcessInfo.processInfo.systemUptime)
+            heard.stringValue = feedback.message
+            heard.isHidden = false
+            finish("Повторите команду целиком, начиная со слова «Саманта».")
+            DispatchQueue.main.asyncAfter(deadline: .now() + TrialFeedback.lifetime) { [weak self] in
+                guard let self, self.feedback.expire(token, now: ProcessInfo.processInfo.systemUptime) else { return }
+                self.clearFeedback()
+            }
         case (false, "listen\n"), (false, "hidden\n"):
             if recording { waves.setMode(answer == "listen\n" ? "listen" : "hidden") }
             classifyNext()
