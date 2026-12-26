@@ -85,6 +85,11 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if speech.retryBusy {
+            stop()
+            speech.awaitRetryExit { sender.reply(toApplicationShouldTerminate: true) }
+            return .terminateLater
+        }
         guard planner.busy else { return .terminateNow }
         stop()
         planner.stop { sender.reply(toApplicationShouldTerminate: true) }
