@@ -8,8 +8,8 @@ import time
 from typing import Protocol
 from uuid import uuid4
 
+from computer_use_agent._workers import _consume, _worker
 from computer_use_agent.execution import Reading, Session, TargetChangedError
-from computer_use_agent.macos import _worker
 
 
 class Native(Protocol):
@@ -181,9 +181,3 @@ class SelectedCheckboxSession:
         """Revoke immediately and retain cleanup through repeated cancellation."""
         self._selection.revoke()
         await _worker(self._selection.close)
-
-
-def _consume[T](task: asyncio.Future[T]) -> None:
-    """Consume late read failures while retained workers finish safely."""
-    if not task.cancelled():
-        task.exception()

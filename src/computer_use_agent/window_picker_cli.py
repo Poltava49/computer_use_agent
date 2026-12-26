@@ -8,10 +8,10 @@ import sys
 from typing import Protocol, cast
 from uuid import uuid4
 
+from computer_use_agent._workers import _worker
 from computer_use_agent.checkbox_review import ReviewError
 from computer_use_agent.checkbox_review_cli import Terminal
 from computer_use_agent.lifecycle import ShutdownError, supervise
-from computer_use_agent.macos import _worker
 from computer_use_agent.selected_checkbox_cli import _Arguments
 from computer_use_agent.window_mcp import serve
 from computer_use_agent.window_picker_contracts import PickerEntry

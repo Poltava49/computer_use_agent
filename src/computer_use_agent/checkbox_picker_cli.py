@@ -5,6 +5,7 @@ import asyncio
 import sys
 from typing import Protocol, cast
 
+from computer_use_agent._workers import _worker
 from computer_use_agent.checkbox_catalog_native import (
     CatalogEntry,
     CheckboxCatalogNative,
@@ -15,7 +16,6 @@ from computer_use_agent.checkbox_review import (
 )
 from computer_use_agent.checkbox_review_cli import Terminal, _terminal
 from computer_use_agent.lifecycle import ShutdownError, supervise
-from computer_use_agent.macos import _worker
 from computer_use_agent.mcp_stdio import serve
 from computer_use_agent.selected_checkbox import (
     Native,

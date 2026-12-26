@@ -13,8 +13,9 @@ from pathlib import Path
 from typing import Never
 from uuid import uuid4
 
+from computer_use_agent._workers import _worker
 from computer_use_agent.lifecycle import ShutdownError, supervise
-from computer_use_agent.macos import MacSession, Selection, _worker
+from computer_use_agent.macos import MacSession, Selection
 from computer_use_agent.mcp_stdio import serve
 
 

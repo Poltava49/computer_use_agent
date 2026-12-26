@@ -6,8 +6,8 @@ import asyncio
 import sys
 from typing import Never
 
+from computer_use_agent._workers import _worker
 from computer_use_agent.lifecycle import ShutdownError, supervise
-from computer_use_agent.macos import _worker
 from computer_use_agent.mcp_stdio import serve
 from computer_use_agent.selected_checkbox import (
     SelectedCheckboxSelection,
