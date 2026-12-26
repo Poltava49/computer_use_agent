@@ -83,49 +83,69 @@ def single_broken(error: BaseException) -> bool:
     return isinstance(error, anyio.BrokenResourceError)
 
 
-def test_cancel_before_initialize_response() -> None:
-    async def run() -> None:
-        server = StdioServerParameters(
-            command=sys.executable, args=["-I", "-c", _SERVER]
-        )
-        gate = Gate()
-        closed = False
-        outcome: Literal["clean", "broken_resource", "unexpected"] = "clean"
-        async with asyncio.timeout(15) as deadline:
-            try:
-                async with (
-                    stdio_client(server) as (reader, writer),
-                    hold_response(reader, gate),
-                ):
-                    async with ClientSession(reader, writer) as session:
-                        async with asyncio.TaskGroup() as tasks:
-                            pending = tasks.create_task(session.initialize())
-                            await gate.held.wait()
-                            assert pending.cancel()
-                        primary = Primary(
-                            "initialize",
-                            gate.held.is_set(),
-                            pending.cancelled(),
-                            deadline.expired(),
-                        )
-                    closed = reader.statistics().open_receive_streams == 0
-                    assert closed
-                    gate.release.set()
-                    await gate.finished.wait()
-            except (anyio.BrokenResourceError, BaseExceptionGroup) as error:
-                if not closed or not gate.broken or not single_broken(error):
-                    outcome = "unexpected"
-                    raise
-                outcome = "broken_resource"
-        assert primary == Primary(
-            "initialize", held=True, cancelled=True, expired=False
-        )
-        assert closed
-        assert gate.finished.is_set()
-        assert gate.broken
-        assert outcome == "broken_resource"
+async def run_scenario(gate: Gate) -> None:
+    server = StdioServerParameters(command=sys.executable, args=["-I", "-c", _SERVER])
+    closed = False
+    outcome: Literal["clean", "broken_resource", "unexpected"] = "clean"
+    async with asyncio.timeout(15) as deadline:
+        try:
+            async with (
+                stdio_client(server) as (reader, writer),
+                hold_response(reader, gate),
+            ):
+                async with ClientSession(reader, writer) as session:
+                    async with asyncio.TaskGroup() as tasks:
+                        pending = tasks.create_task(session.initialize())
+                        await gate.held.wait()
+                        assert pending.cancel()
+                    primary = Primary(
+                        "initialize",
+                        gate.held.is_set(),
+                        pending.cancelled(),
+                        deadline.expired(),
+                    )
+                closed = reader.statistics().open_receive_streams == 0
+                assert closed
+                gate.release.set()
+                await gate.finished.wait()
+        except (anyio.BrokenResourceError, BaseExceptionGroup) as error:
+            if not closed or not gate.broken or not single_broken(error):
+                outcome = "unexpected"
+                raise
+            outcome = "broken_resource"
+    assert primary == Primary("initialize", held=True, cancelled=True, expired=False)
+    assert closed
+    assert gate.finished.is_set()
+    assert gate.broken
+    assert outcome == "broken_resource"
 
-    asyncio.run(run())
+
+def test_cancel_before_initialize_response() -> None:
+    asyncio.run(run_scenario(Gate()))
+
+
+def test_external_cancel_during_transport_failure() -> None:
+    class CancelOwner(asyncio.Event):
+        def __init__(self, owner: asyncio.Task[None]) -> None:
+            super().__init__()
+            self.owner = owner
+
+        def set(self) -> None:
+            self.owner.cancel()
+            super().set()
+
+    async def run() -> None:
+        owner = asyncio.current_task()
+        assert owner is not None
+        gate = Gate(finished=CancelOwner(owner))
+        try:
+            await run_scenario(gate)
+        finally:
+            assert gate.finished.is_set()
+            assert gate.broken
+
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run())
 
 
 def test_transport_error_boundary() -> None:
