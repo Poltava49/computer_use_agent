@@ -27,6 +27,12 @@ set -eu
 tool=${0##*/}
 mode=${FAKE_FAILURE:-ok}
 case "$tool" in
+    mktemp)
+        # Some runners choose /tmp unless the caller provides an explicit template.
+        if [ "$#" = 1 ] && [ "$1" = -d ]; then
+            exec /usr/bin/mktemp -d /tmp/samantha-test.XXXXXX
+        fi
+        exec /usr/bin/mktemp "$@" ;;
     tr)
         if [ "$mode" = broken_tr ] && grep -Fxq extract "$TRACE"; then exit 88; fi
         exec /usr/bin/tr "$@" ;;
@@ -100,7 +106,7 @@ esac
 
 STUB
 chmod +x "$project/.venv/bin/python" "$bin/base" "$bin/tool"
-for tool in security codesign swiftc clang++ tr; do
+for tool in security codesign swiftc clang++ tr mktemp; do
     ln -s tool "$bin/$tool"
 done
 
@@ -112,7 +118,14 @@ echo "public synthetic bytes" >"$tmp/leaf"
 hash=$(shasum -a 1 "$tmp/leaf" | awk '{ print toupper($1) }')
 lower=$(printf '%s' "$hash" | tr '[:upper:]' '[:lower:]')
 other=0000000000000000000000000000000000000000
-fail() { echo "Signing check failed: $1" >&2; exit 1; }
+fail() {
+    echo "Signing check failed: $1" >&2
+    for log in errors trace; do
+        echo "Synthetic build $log" >&2
+        cat "$tmp/$log" >&2
+    done
+    exit 1
+}
 build() {
     expected=
     for item in "$@"; do
