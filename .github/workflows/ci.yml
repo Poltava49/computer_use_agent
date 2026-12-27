@@ -37,7 +37,12 @@ jobs:
       - run: sh tests/native/voice_trial/run-window-checks.sh
       - run: sh tests/native/voice_trial/run-fast-checks.sh
       - run: sh tests/native/voice_trial/run-fast-auto-checks.sh
+      - run: sh tests/native/voice_trial/run-resident-model-checks.sh
+      - run: sh tests/native/voice_trial/run-resident-browser-checks.sh
       - run: sh tests/native/voice_trial/run-browser-rejection-checks.sh
+      - run: sh tests/native/voice_trial/run-active-browser-checks.sh
+      - run: sh tests/native/voice_trial/run-browser-binding-checks.sh
+      - run: sh tests/native/voice_trial/run-resident-browser-checks.sh
       - run: sh tests/native/voice_trial/run-browser-checks.sh --combined
       - name: Compile voice application without microphone or model
         run: >-

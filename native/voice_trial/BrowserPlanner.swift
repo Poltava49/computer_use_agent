@@ -1,9 +1,17 @@
 import Foundation
 
 enum BrowserTrial: Equatable {
-    case off, invalid, document(URL)
+    case off, invalid, active, document(URL)
 
     init(_ args: [String]) {
+        if args.contains("--browser-active") {
+            guard args.filter({ $0 == "--browser-active" }).count == 1,
+                  args.filter({ $0 == "--browser-trial" }).count == 1,
+                  !args.contains("--browser-document"), !args.contains("--legacy-trial"),
+                  !args.contains("--window-trial") else { self = .invalid; return }
+            self = .active
+            return
+        }
         guard args.contains("--browser-trial"), !args.contains("--legacy-trial"),
               !args.contains("--window-trial") else { self = .off; return }
         let indices = args.indices.filter { args[$0] == "--browser-document" }
@@ -109,14 +117,33 @@ struct BrowserPrompt {
 }
 
 extension TrialPlanner {
-    func startBrowser(_ input: BrowserPrompt, completion: @escaping (BrowserPrompt.Choice) -> Void) {
-        startBrowserProvider(input) { completion(input.parse($0)) }
+    func startBrowser(_ input: BrowserPrompt,
+                      deadline: TimeInterval = ProcessInfo.processInfo.systemUptime + 30,
+                      completion: @escaping (BrowserPrompt.Choice) -> Void) {
+        startBrowserProvider(input, deadline: deadline) { completion(input.parse($0)) }
     }
 
-    func startBrowserProvider(_ input: BrowserPrompt, spawn: Spawn? = nil,
+    func startBrowserProvider(_ input: BrowserPrompt,
+                              deadline: TimeInterval = ProcessInfo.processInfo.systemUptime + 30,
+                              spawn: Spawn? = nil,
                               onMalformed: @escaping () -> Void = {},
                               completion: @escaping (Data?) -> Void) {
-        guard !busy else { completion(nil); return }
+        guard !busy, deadline.isFinite, ProcessInfo.processInfo.systemUptime < deadline else {
+            completion(nil)
+            return
+        }
+        if CommandLine.arguments.contains("--fast-response") {
+            #if FAST_RESPONSE
+            fast.startBrowser(input.prompt, grammar: input.providerGrammar, deadline: deadline) { raw in
+                let json = input.providerCanonical(raw)
+                if raw != nil && json == nil { onMalformed() }
+                completion(json)
+            }
+            #else
+            completion(nil)
+            #endif
+            return
+        }
         let launch: Spawn = spawn ?? { process, text, output in
             try Self.launchConfigured(process, prompt: text, output: output, grammar: input.providerGrammar,
                                       tokens: 1, context: 16384, stopAtMarker: false, backend: .metal)

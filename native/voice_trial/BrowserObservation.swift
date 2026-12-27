@@ -1,6 +1,40 @@
 // Copyright 2026 Computer Use Agent contributors
 import Foundation
 
+struct BrowserHTTPSDocument: Equatable, Sendable {
+    let origin: String
+    private let address: Data
+
+    init?(_ raw: String) {
+        guard !raw.isEmpty,
+              !raw.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
+              let parts = URLComponents(string: raw),
+              parts.scheme?.lowercased() == "https", let host = parts.host, !host.isEmpty,
+              !host.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.contains),
+              parts.user == nil, parts.password == nil, parts.url != nil else { return nil }
+        var source = URLComponents()
+        source.scheme = "https"
+        source.host = host
+        source.port = parts.port
+        guard let origin = source.string else { return nil }
+        self.origin = origin
+        address = Data(raw.utf8)
+    }
+
+    func matches(_ raw: String) -> Bool { address == Data(raw.utf8) }
+}
+
+struct BrowserDocumentOffer: Sendable, Equatable {
+    let token: UUID
+    let origin: String
+}
+
+protocol BrowserDocumentAuthorizer: AnyObject, Sendable {
+    func prepareDocument(deadline: TimeInterval) -> BrowserDocumentOffer?
+    func authorizeDocument(token: UUID, deadline: TimeInterval) -> Bool
+    func revokeDocument()
+}
+
 struct BrowserTarget: Sendable, Encodable, Equatable {
     let ref: String
     let name: String
