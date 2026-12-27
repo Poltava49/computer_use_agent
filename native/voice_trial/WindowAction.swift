@@ -90,7 +90,7 @@ private final class SystemWindowPort: WindowPort, @unchecked Sendable {
 }
 
 // The permit linearizes cancellation against the last step before the setter.
-private final class WindowPermit: @unchecked Sendable {
+final class ActionPermit: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private var claimed = false
@@ -125,7 +125,7 @@ final class WindowAction {
     private let worker = DispatchQueue(label: "samantha.window.action")
     private let port: WindowPort
     private let now: @Sendable () -> TimeInterval
-    private var permit: WindowPermit?
+    private var permit: ActionPermit?
     private var approval: (UUID, Int, WindowPlan, TimeInterval)?
     private var callback: ((Result) -> Void)?
     private var waiters: [() -> Void] = []
@@ -146,7 +146,7 @@ final class WindowAction {
             return
         }
         guard deadline.isFinite, now() < deadline else { completion(.stale); return }
-        let gate = WindowPermit()
+        let gate = ActionPermit()
         permit = gate
         callback = completion
         worker.async { [port] in

@@ -49,6 +49,8 @@ final class Planner {
     let planner = Planner()
     let heard = Label(), status = Label()
     var feedback = TrialFeedback()
+    var browserAction: Bool?
+    func planBrowser(_ request: String, generation: Int) { fatalError() }
     var usesWindow = false, usesDraft = false, usesAuto = false
     var ended = false
     func finish(_ message: String) { ended = true }
@@ -69,7 +71,7 @@ final class Planner {
 }
 @MainActor func check() -> Bool {
     var ok = true
-    for mode in 1...4 {
+    for mode in 1...5 {
         for (text, reason) in [("Сверни Safari", "wrong_wake"),
                                ("Самантаже", "wrong_wake"),
                                ("Саманта", "missing_request"),
@@ -78,6 +80,7 @@ final class Planner {
                                ("Саманта, ...", "missing_request")] {
             TrialLog.seen = []
             let trial = Trial()
+            trial.browserAction = mode == 5 ? true : nil
             trial.usesAuto = mode == 4
             trial.usesWindow = mode == 3
             trial.usesDraft = mode == 2

@@ -9,7 +9,7 @@ private final class TrialAudio {
     private let lock = NSLock()
     private var open = true
     private var endpoint = SpeechEnd()
-    private let fast = CommandLine.arguments.contains("--fast-response")
+    private let measure = SpeechEnd.measures(CommandLine.arguments)
     var sample: SpeechEnd { lock.withLock { endpoint } }
 
     // Make the last silence check and tap closure one operation.
@@ -39,7 +39,7 @@ private final class TrialAudio {
         lock.lock()
         defer { lock.unlock() }
         if open && ProcessInfo.processInfo.systemUptime < deadline {
-            if fast, let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 {
+            if measure, let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 {
                 var peak: Float = 0
                 for index in 0..<Int(buffer.frameLength) {
                     peak = max(peak, abs(samples[index * buffer.stride]))
