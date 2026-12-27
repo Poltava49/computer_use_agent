@@ -66,7 +66,7 @@ extension TrialPlanner {
         guard !busy, let prompt = AutoPlan.prompt(request) else { completion(nil); return }
         #if FAST_RESPONSE
         if FastResponse.enabled {
-            fast.start(request) { completion($0.flatMap(AutoPlan.init(rawValue:))) }
+            startFastAuto(request) { completion($0.flatMap(AutoPlan.init(rawValue:))) }
             return
         }
         #endif
