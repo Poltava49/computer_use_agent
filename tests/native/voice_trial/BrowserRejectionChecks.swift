@@ -67,6 +67,9 @@ struct BrowserRejectionChecks {
             print("FAIL: validation refusals missing distinct diagnostics. Events: stale=\(stale.count), denied=\(denied.count)")
             exit(1)
         }
+        #if REJECTION_DIAGNOSTICS
+        await BrowserRejectionLifecycle.check()
+        #endif
         print("BrowserRejectionChecks OK")
     }
 }

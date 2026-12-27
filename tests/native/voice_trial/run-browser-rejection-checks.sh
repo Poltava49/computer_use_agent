@@ -8,7 +8,8 @@ src=native/voice_trial
 set --
 # On the pre-fix revision collect the same result callbacks without a diagnostic sink.
 if test -f "$src/BrowserDiagnostic.swift"; then
-    set -- -D REJECTION_DIAGNOSTICS "$src/BrowserDiagnostic.swift"
+    set -- -D REJECTION_DIAGNOSTICS "$src/BrowserDiagnostic.swift" \
+        tests/native/voice_trial/BrowserRejectionLifecycle.swift
 fi
 swiftc "$@" -warnings-as-errors -module-cache-path "$PWD/build/rejection-cache" \
     "$src/BrowserAction.swift" "$src/BrowserObservation.swift" "$src/BrowserPlanner.swift" \
