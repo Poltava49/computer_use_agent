@@ -46,6 +46,7 @@ jobs:
       - run: sh tests/native/voice_trial/run-computer-loop-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-composition-checks.sh
+      - run: sh tests/native/voice_trial/run-computer-confirmation-checks.sh
       - run: sh tests/native/voice_trial/run-computer-grant-drain-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-boundary-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-boundary-extended-checks.sh
