@@ -212,21 +212,16 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
             role = nativeRole == kAXTextAreaRole ? .textArea : .textField
             let subrole = value(item, kAXSubroleAttribute, deadline) as? String
             let protection = boolean(value(item, "AXProtectedContent", deadline))
-            // Absence of secure metadata is not proof that arbitrary content is plain.
-            let plain = nativeRole != "AXSecureTextField" && subrole != "AXSecureTextField" &&
-                (protection == false || subrole == "AXSearchField")
             var settable = DarwinBoolean(false)
             guard budget(item, deadline) else { return nil }
             let setter = AXUIElementIsAttributeSettable(item, kAXValueAttribute as CFString, &settable)
             guard setter == .success || setter == .attributeUnsupported else { return nil }
-            let writable = plain && setter == .success && settable.boolValue
-            var text: String?
-            if writable {
-                if let raw = value(item, kAXValueAttribute, deadline) as? String,
-                   SystemUIValidation.text(raw) { text = raw }
-            }
-            payload = .text(writable: writable && text != nil, protected: !plain, value: text)
-            if writable && text != nil { support.insert(.replaceText) }
+            let access = SystemUIBoundary.text(role: nativeRole, subrole: subrole,
+                protection: protection, metadataValid: !failed,
+                settable: setter == .success && settable.boolValue,
+                readValue: { self.value(item, kAXValueAttribute, deadline) as? String })
+            payload = .text(writable: access.writable, protected: access.protected, value: access.value)
+            if access.writable { support.insert(.replaceText) }
         case kAXScrollAreaRole:
             role = .scrollArea
             let vertical = actions.contains("AXScrollUp") || actions.contains("AXScrollDown")
@@ -332,20 +327,33 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         case .absent: return .absent(targetRef: ref)
         }
     }
-    private func related(_ action: SystemUIAction, target: Node, goal: Node) -> Bool {
-        guard case .scroll = action else { return true }
-        // A scroll may prove visibility only inside the selected retained viewport.
-        return target.children.contains(where: { CFEqual($0, goal.native) })
+    private func related(_ action: SystemUIAction?, target: Node?, goal: Node,
+                         freshTarget: Node? = nil, freshGoal: Node? = nil,
+                         phase: SystemUIBoundary.Phase) -> Bool {
+        let isScroll: Bool
+        if case .scroll = action { isScroll = true } else { isScroll = false }
+        let facts = SystemUIBoundary.ScrollFacts(isScroll: isScroll,
+            originalAreaIsScroll: target?.element.role == .scrollArea,
+            originalMember: target?.children.contains(where: { CFEqual($0, goal.native) }) ?? false,
+            freshAreaSame: target.flatMap { old in freshTarget.map { CFEqual(old.native, $0.native) } } ?? false,
+            freshAreaIsScroll: freshTarget?.element.role == .scrollArea,
+            freshGoalSame: freshGoal.map { CFEqual(goal.native, $0.native) } ?? false,
+            freshMember: freshGoal.flatMap { child in
+                freshTarget.map { $0.children.contains(where: { CFEqual($0, child.native) }) }
+            } ?? false)
+        return SystemUIBoundary.scrollAllowed(facts, phase: phase)
     }
     func prepare(plan: SystemUIPlan, from: SystemUIObservation,
                  deadline: TimeInterval) -> SystemUIPrepared? {
         guard plan.valid(in: from), let old = lease(from),
               let target = oldNode(plan.action.targetRef, old),
               let goal = oldNode(plan.postcondition.targetRef, old),
-              related(plan.action, target: target, goal: goal),
+              related(plan.action, target: target, goal: goal, phase: .prepare),
               let fresh = capture(deadline: deadline),
               let nextTarget = retained(target, in: fresh), same(target, nextTarget),
               let nextGoal = retained(goal, in: fresh), same(goal, nextGoal),
+              related(plan.action, target: target, goal: goal, freshTarget: nextTarget,
+                      freshGoal: nextGoal, phase: .prepare),
               let mapped = SystemUIPlan(snapshotID: fresh.observation.snapshotID,
                                         contextRef: fresh.observation.contextRef,
                                         action: remap(plan.action, to: nextTarget.element.ref),
@@ -379,10 +387,12 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
               let target = oldNode(action.targetRef, old),
               target.element == confirmed.binding.original,
               let goal = oldNode(condition.targetRef, old),
-              related(action, target: target, goal: goal),
+              related(action, target: target, goal: goal, phase: .send),
               let fresh = capture(deadline: confirmed.deadline),
               let nextTarget = retained(target, in: fresh), same(target, nextTarget),
               let nextGoal = retained(goal, in: fresh), same(goal, nextGoal),
+              related(action, target: target, goal: goal, freshTarget: nextTarget,
+                      freshGoal: nextGoal, phase: .send),
               target.element.capabilities.contains(action.capability),
               condition.matches(goal.element) == false else {
             lastReason = "stale"; return .notSent
@@ -398,8 +408,14 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         if let nativeAction, !nextTarget.actions.contains(nativeAction) {
             lastReason = "unsupported"; return .notSent
         }
-        guard let grant, dispatchContext(grant.context, deadline: confirmed.deadline),
-              now < grant.expiry, budget(native, confirmed.deadline), !failed, claim() else {
+        guard let grant else { lastReason = "stale"; return .notSent }
+        let bounds = SystemUIBoundary.SendBounds(caller: confirmed.deadline, lease: old.leaseDeadline,
+            grant: grant.expiry, capturedAt: fresh.observation.capturedAt,
+            expiresAt: fresh.observation.expiresAt)
+        let dispatchDeadline = SystemUIBoundary.dispatchDeadline(bounds)
+        confirmed.configureSystemClaim(bounds)
+        guard dispatchContext(grant.context, deadline: dispatchDeadline),
+              now < grant.expiry, budget(native, dispatchDeadline), !failed, claim() else {
             lastReason = "cancelled"; return .notSent
         }
         // Exactly one native effect follows the original permit's atomic claim.
@@ -413,10 +429,14 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         return .attempted(ack: status == .success)
     }
     private func check(_ condition: SystemUIPostcondition, old: Frame,
-                       deadline: TimeInterval) -> Bool? {
+                       action: SystemUIAction? = nil, deadline: TimeInterval) -> Bool? {
         guard lease(old.observation) != nil, let goal = oldNode(condition.targetRef, old),
               let fresh = capture(deadline: deadline) else { return nil }
         let found = retained(goal, in: fresh)
+        let target = action.flatMap { oldNode($0.targetRef, old) }
+        let nextTarget = target.flatMap { retained($0, in: fresh) }
+        guard related(action, target: target, goal: goal, freshTarget: nextTarget,
+                      freshGoal: found, phase: .verify) else { return nil }
         // A missing retained identity is meaningful only after the complete successful tree read.
         let result = condition.matches(found.map { item in
             UIElement(systemRef: goal.element.ref, name: item.element.name,
@@ -433,7 +453,8 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         guard let condition = confirmed.postcondition.system,
               let old = frames[confirmed.binding.snapshotID],
               confirmed.binding.contextRef == old.observation.contextRef else { return nil }
-        return check(condition, old: old, deadline: deadline)
+        guard case .system(let action) = confirmed.action else { return nil }
+        return check(condition, old: old, action: action, deadline: deadline)
     }
     func verify(_ condition: SystemUIPostcondition, from: SystemUIObservation,
                 deadline: TimeInterval) -> Bool? {
