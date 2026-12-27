@@ -2,15 +2,23 @@ import Foundation
 
 enum UIAction: Sendable {
     case setBoolean(UIBooleanProperty, Bool)
+    case system(SystemUIAction)
 }
 
 struct UIBinding: Equatable, Sendable {
     let snapshotID: String
     let original: UIElement
+    let contextRef: String?
+    init(snapshotID: String, original: UIElement, contextRef: String? = nil) {
+        self.snapshotID = snapshotID; self.original = original; self.contextRef = contextRef
+    }
 }
 
 struct UIPostcondition: Equatable, Sendable {
-    let state: UIElementState
+    let state: UIElementState?
+    let system: SystemUIPostcondition?
+    init(state: UIElementState) { self.state = state; system = nil }
+    init(system: SystemUIPostcondition) { self.system = system; state = nil }
 }
 
 struct UIConfirmedAction: Sendable {
@@ -28,6 +36,13 @@ struct UIConfirmedAction: Sendable {
         self.postcondition = postcondition
         self.deadline = deadline
         self.permit = permit
+    }
+
+    func sharesPermit(_ other: ActionPermit) -> Bool { permit === other }
+    func limitingDeadline(to value: TimeInterval) -> Self? {
+        guard value.isFinite else { return nil }
+        return .confirmed(binding: binding, action: action, postcondition: postcondition,
+                          deadline: min(deadline, value), permit: permit)
     }
 
     fileprivate static func confirmed(binding: UIBinding, action: UIAction,
@@ -74,6 +89,18 @@ final class UIProposal {
         self.permit = permit
     }
 
+    init?(observation: SystemUIObservation, plan: SystemUIPlan,
+          deadline: TimeInterval, permit: ActionPermit) {
+        guard deadline.isFinite, plan.valid(in: observation),
+              let original = observation.elements.first(where: { $0.ref == plan.action.targetRef })
+        else { return nil }
+        binding = UIBinding(snapshotID: observation.snapshotID, original: original,
+                            contextRef: observation.contextRef)
+        action = .system(plan.action)
+        postcondition = UIPostcondition(system: plan.postcondition)
+        self.deadline = deadline; self.permit = permit
+    }
+
     func consume(_ token: UUID) -> UIConfirmedAction? {
         guard !consumed, token == self.token else { return nil }
         consumed = true
@@ -94,6 +121,18 @@ protocol UIActionPort: AnyObject, Sendable {
     func read(_ binding: UIBinding, deadline: TimeInterval) -> UIActionRead
     func send(_ confirmed: UIConfirmedAction,
               claim: @Sendable () -> Bool) -> UIActionAttempt
+    func verify(_ confirmed: UIConfirmedAction, deadline: TimeInterval) -> Bool?
+}
+
+extension UIActionPort {
+    func verify(_ confirmed: UIConfirmedAction, deadline: TimeInterval) -> Bool? {
+        guard let desired = confirmed.postcondition.state,
+              case .observed(let after) = read(confirmed.binding, deadline: deadline)
+        else { return nil }
+        return after.ref == confirmed.binding.original.ref &&
+            after.name == confirmed.binding.original.name &&
+            after.role == confirmed.binding.original.role && after.state == desired
+    }
 }
 
 enum UIActionResult: Equatable, Sendable { case rejected, verified, unknown }
@@ -144,11 +183,7 @@ final class UIActionExecutor: @unchecked Sendable {
             return gate.sent ? uncertain() : .rejected
         case .attempted(let ack):
             guard ack, gate.sent, current() else { return uncertain() }
-            guard case .observed(let after) = port.read(confirmed.binding, deadline: expiry),
-                  after.ref == confirmed.binding.original.ref,
-                  after.name == confirmed.binding.original.name,
-                  after.role == confirmed.binding.original.role,
-                  after.state == confirmed.postcondition.state,
+            guard port.verify(confirmed, deadline: expiry) == true,
                   current() else { return uncertain() }
             return .verified
         }

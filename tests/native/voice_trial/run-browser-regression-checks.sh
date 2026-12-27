@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 src=native/voice_trial
 swiftc -D FAST_RESPONSE -warnings-as-errors -module-cache-path "$PWD/build/resident-cache" \
-    "$src/BrowserDiagnostic.swift" "$src/BrowserObservation.swift" "$src/BrowserPlanner.swift" \
+    "$src/BrowserDiagnostic.swift" "$src/BrowserObservation.swift" "$src/SystemUIContracts.swift" "$src/BrowserPlanner.swift" \
     "$src/TrialPlanner.swift" "$src/TrialPlan.swift" "$src/DraftPlan.swift" \
     "$src/FastResponse.swift" tests/native/voice_trial/BrowserRegressionChecks.swift -o "$tmp/checks"
 # Run both independent assertions even if the first one fails.

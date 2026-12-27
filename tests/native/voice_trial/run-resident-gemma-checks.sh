@@ -20,7 +20,7 @@ clang++ -std=c++17 -O2 -Wall -Werror -I"$llama/include" -I"$ggml/include" \
 swiftc -D FAST_RESPONSE -D RESIDENT_MODEL -warnings-as-errors \
     -module-cache-path "$PWD/build/resident-cache" -import-objc-header "$src/FastModel.h" \
     "$tmp/model.o" -L"$llama/lib" -L"$ggml/lib" -lllama -lggml -lc++ \
-    "$src/BrowserDiagnostic.swift" "$src/BrowserObservation.swift" "$src/BrowserPlanner.swift" \
+    "$src/BrowserDiagnostic.swift" "$src/BrowserObservation.swift" "$src/SystemUIContracts.swift" "$src/BrowserPlanner.swift" \
     "$src/TrialPlanner.swift" "$src/TrialPlan.swift" "$src/DraftPlan.swift" \
     "$src/FastResponse.swift" tests/native/voice_trial/BrowserModelChecks.swift -o "$tmp/checks"
 "$tmp/checks" --fast-response --diagnose "$@"

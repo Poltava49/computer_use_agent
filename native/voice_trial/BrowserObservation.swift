@@ -1,11 +1,12 @@
 // Copyright 2026 Computer Use Agent contributors
 import Foundation
 
-enum UIRole: Sendable { case button, checkbox, text }
+enum UIRole: Sendable { case button, checkbox, text, textField, textArea, scrollArea, other }
 enum UIElementState: Equatable, Sendable {
     case expandable(Bool), checked(Bool), readOnly
+    case system(SystemUIState)
 }
-enum UICapability: Hashable, Sendable { case expand, setChecked }
+enum UICapability: Hashable, Sendable { case expand, setChecked, press, replaceText, scroll, key }
 enum UIBooleanProperty: Sendable { case expanded, checked }
 
 struct UIElement: Equatable, Sendable {
@@ -16,6 +17,7 @@ struct UIElement: Equatable, Sendable {
 
     var capabilities: Set<UICapability> {
         switch (role, state) {
+        case (_, .system(let value)): return value.capabilities
         case (.button, .expandable(false)): return [.expand]
         case (.checkbox, .checked): return [.setChecked]
         default: return []
@@ -29,7 +31,7 @@ struct UIElement: Equatable, Sendable {
               !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
         else { return nil }
         switch (role, state) {
-        case (.button, .expandable), (.checkbox, .checked), (_, .readOnly): break
+        case (.button, .expandable), (.checkbox, .checked), (.button, .readOnly), (.checkbox, .readOnly), (.text, .readOnly): break
         default: return nil
         }
         self.ref = ref
@@ -37,6 +39,17 @@ struct UIElement: Equatable, Sendable {
         self.role = role
         self.state = state
     }
+    init?(systemRef: String, name: String, role: UIRole, state: SystemUIState) {
+        guard SystemUIValidation.identifier(systemRef),
+              SystemUIValidation.text(name, limit: 256, bytes: 1024) else { return nil }
+        switch (role, state.payload) {
+        case (.button, .button), (.checkbox, .checkbox), (.textField, .text),
+             (.textArea, .text), (.scrollArea, .scroll), (.other, .other): break
+        default: return nil
+        }
+        self.ref = systemRef; self.name = name; self.role = role; self.state = .system(state)
+    }
+
 }
 
 struct UIObservation: Equatable, Sendable {
@@ -52,6 +65,14 @@ struct UIObservation: Equatable, Sendable {
         self.snapshotID = snapshotID
         self.elements = elements
     }
+    init?(systemSnapshotID: String, elements: [UIElement]) {
+        guard SystemUIValidation.identifier(systemSnapshotID), elements.count <= 512,
+              elements.allSatisfy({ if case .system = $0.state { return true }; return false }),
+              Set(elements.map(\.ref)).count == elements.count,
+              !elements.contains(where: { $0.ref == systemSnapshotID }) else { return nil }
+        self.snapshotID = systemSnapshotID; self.elements = elements
+    }
+
 }
 
 protocol UIObservationPort: AnyObject, Sendable {
@@ -106,7 +127,8 @@ struct BrowserTarget: Sendable, Encodable, Equatable {
     }
 
     init?(ui: UIElement) {
-        guard ui.role == .button, case .expandable = ui.state else { return nil }
+        guard ui.role == .button, case .expandable = ui.state,
+              UIElement(ref: ui.ref, name: ui.name, role: ui.role, state: ui.state) != nil else { return nil }
         self.ui = ui
     }
 
