@@ -1,7 +1,7 @@
 # Общий AX-наблюдатель и исполнитель действий
 
 Issue [#159](https://github.com/Poltava49/computer_use_agent/issues/159).
-Статус: writer draft; архитектурное принятие и независимый план отсутствуют.
+Статус: архитектура уточнена; независимые план и ревью ожидаются.
 Режим critical, defect=false. Писатель northstar_gap, архитектор architect159.
 Разработчик dev159. База main 86c9c7a.
 
@@ -18,10 +18,11 @@ Issue [#159](https://github.com/Poltava49/computer_use_agent/issues/159).
 Реальный рабочий стол доступен только в отдельно разрешённой живой проверке.
 
 Зависимости: общие неизменяемые типы #149 и одноразовый исполнитель #150.
-Их ветки ещё не приняты. Повторно использовать принятые commits после
-интеграции; не копировать реализации в новую параллельную иерархию.
-До принятия этих зависимостей возможны только draft и подменные проверки
-контракта. #148 остаётся блокером итоговой интеграционной приёмки.
+В worktree закреплён commit #150
+`2ebdbb2ee38ef5b03562170c7d685ab2baed9937`, содержащий #149.
+После независимого принятия этой spec разрешены изолированная реализация
+и проверки. Это не приёмка зависимостей. Не копировать код в параллельную
+иерархию. #148 остаётся блокером финальной интеграционной и живой приёмки.
 
 ## Полномочие окна
 
@@ -108,8 +109,8 @@ retained identity, не повторно выбирается по подпис�
 
 ## Native dispatch и проверка результата
 
-SystemUIPort реализует observe(grant,deadline), revalidate(binding),
-send(confirmed,claim), verify(binding,postcondition,deadline) и revoke().
+Native source реализует bounded read/revalidate/send/verify и revoke;
+точный внешний facade API указан ниже. Grant принадлежит владельцу source.
 Все AX refs принадлежат одной serial worker. Никакого SDK модели в ядре.
 Перед effect повторять контекст, native identity, capabilities, enabled,
 срок, отмену и исходное состояние. Единственный исходный ActionPermit
@@ -127,8 +128,11 @@ keyboard dispatch только после свежей проверки focus и
 Свежая verify после ACK читает фактическое состояние той же привязки.
 Для absent нужен полный успешный обход исходного контекста, который
 доказывает отсутствие цели; ошибка AX не доказывает отсутствие.
-Для visible нужен AXVisible=true либо эквивалентный принятый native
-контракт, не эвристика из имени. Если платформа не подтверждает свойство,
+Для visible нужен AXVisible=true либо членство retained цели в свежем
+AXVisibleChildren выбранной scroll-области. Во втором случае цель —
+непосредственный retained ребёнок области; это видимость в viewport,
+а не доказательство отсутствия перекрытия окна. Frame-эвристика запрещена. Если
+платформа не подтверждает свойство,
 действие не предлагается с таким постусловием. Не заменять это ожиданием
 таймера. После возможной отправки отсутствие доказательства даёт unknown.
 
@@ -142,8 +146,9 @@ effect=not_sent/attempted, reason из закрытого перечня denied,
 unsupported, invalid_input, target_changed, cancelled, expired, mismatch,
 ack_failed, complete. Только verified означает успех. До claim отмена
 даёт cancelled/not_sent; после возможного эффекта и без verify — unknown.
-После unknown сессия блокируется до явного нового пользовательского запуска.
-Stop/revoke не сбрасывают sticky unknown и не повторяют попытку.
+После unknown сессия блокируется. Stop/revoke и новый голосовой запуск
+не сбрасывают sticky unknown. Механизм разрешения неизвестного исхода
+находится вне этой задачи.
 
 ## Приватность и ошибки
 
@@ -183,16 +188,117 @@ Stop/revoke не сбрасывают sticky unknown и не повторяют 
   Keychain. Make format/check, обе сборки и native gate проходят на точном
   SHA. #148 и незакрытые зависимости не скрыты успешным частным тестом.
 
-## Открытые решения до приёмки draft
+## Архитектура и совместимость
 
-Архитектор проверяет достижимость window-bound key и AXVisible на macOS,
-связь scroll с целью вне viewport и точное представление полной AX-области.
-Потребуются ли отдельные списки observed и actionable — уточнить до плана.
-Согласовать snapshot TTL 2 секунды против 60 секунд подтверждения и правило
-нового чтения перед dispatch; оно не должно создавать новую цель/permit.
-Уточнить закрытые role/state JSON keys и полную матрицу status/effect/reason
-до реализации. Выбор конкретного native backend для key не принят.
-Недостижимый обязательный критерий нельзя подменять unsupported как успехом.
+Реализация — Swift. Foundation-контракты и движок не импортируют AppKit
+или SDK модели. AX загружается native-адаптером, без второго Python-engine
+и без процесса на каждое действие. Существующие browser JSON, prompt,
+document grants и поведение #149/#150 сохраняются.
+
+Расширить те же UIElement/UIObservation/UIAction/UIProposal,
+UIConfirmedAction/UIActionPort/UIActionExecutor. Старые initializer,
+role/state/capability матрицы и пределы 64/16 не ослабляются. Новый
+UIElementState.system(SystemUIState) и отдельный general initializer
+дают SystemUI-пути пределы 256/512. Browser-проекции повторно проверяют
+старые пределы и допустимые состояния. SystemUIObservation хранит
+ui:UIObservation, а не второй параллельный список элементов.
+
+Старый UIElement.init не принимает .system. Новый
+init(systemRef:name:role:state:) проверяет новую матрицу. SystemUIState
+имеет wire поля kind, enabled, visible, focused, payload. Visible/focused —
+Bool|null. Payload закрыт: button(expanded:Bool|null), checkbox(checked:Bool),
+text(writable:Bool,protected:Bool,value:String|null),
+scroll(vertical:Bool,horizontal:Bool), other(empty object).
+Kind согласован с role: text соответствует text_field/text_area, остальные
+совпадают с ролью. Внутренний SystemUIState хранит также trusted support
+из списка native actions/settable metadata; он задаёт capabilities элемента,
+а не модельный input. Parser планов не принимает observation/state.
+Неизвестная защита запрещает value и запись.
+Новые capabilities press/replaceText/scroll/key выводятся только из fresh
+native metadata; старые capability матрицы не меняются.
+
+UIAction получает .system(SystemUIAction). UIPostcondition хранит ровно
+один вариант: старое state либо SystemUIPostcondition. Старый init(state:)
+сохранён. UIBinding дополняется contextRef, nil для старого пути.
+Новый UIProposal init связывает system plan, snapshot, context и исходный
+ActionPermit. Consume остаётся единичным; confirmed-копии делят permit.
+
+UIActionPort получает verify(confirmed,deadline). Default implementation
+делает прежнее fresh read и сравнение ref/name/role/desired state, сохраняя
+старое число чтений. System-адаптер проверяет сложное постусловие по retained
+identity и полному новому наблюдению. UIActionExecutor сохраняет одну
+последовательность read/revalidate/claim/send/verify, общий persistent
+unknown-lock и исходный ActionPermit. Второй похожий executor запрещён.
+
+### API для контроллера #160
+
+Facade и UIProposal принадлежат MainActor; AX-объекты и вызовы — одному
+serial worker. Async facade не блокирует MainActor. DTO immutable Sendable.
+
+SystemUIObservation: ui, contextRef, generation, capturedAt, expiresAt.
+Generation — доверенный Int в 0..9007199254740991, не полномочие модели.
+SystemUIPlan: snapshotID, contextRef, action, postcondition.
+SystemUIExecution: status, effect, reason, observation.
+Wire использует snake_case; все объекты закрыты.
+
+MainActor protocol SystemUIExecutionPort имеет locked:Bool и async методы:
+
+- observe(deadline:) -> SystemUIObservation?;
+- prepare(_:from:deadline:) -> UIProposal?;
+- execute(_:deadline:) -> SystemUIExecution;
+- verify(_:from:deadline:) -> Bool?;
+- revoke().
+
+Prepare принимает SystemUIPlan и planning SystemUIObservation. Execute
+принимает UIConfirmedAction. Verify принимает SystemUIPostcondition
+и planning observation; nil — невозможно проверить, false — доказанное
+невыполнение. Grant удержан доверенным владельцем source, не моделью.
+Синхронный MainActor cancel() немедленно отменяет исходный ActionPermit
+и запрещает поздний claim; revoke() затем drain-ит worker и refs.
+Отмена до proposal использует generation/task cancellation.
+Verified execution содержит одно свежее observation для следующего plan;
+прочие статусы не подменяют его старым снимком. Complete проверяется
+локальным verify с fresh чтением; значение model verdict не является verify.
+
+### Lease, подтверждение и dispatch
+
+Captured snapshot истекает за две секунды и не продлевается. Отдельная
+retained planning lease хранит identity/context, baseline и refs до
+min(grant expiry, task deadline, capturedAt+60). Это не право на dispatch.
+Prepare после модели и execute после подтверждения читают точный retained
+контекст, target и все цели постусловия заново. Требуются те же identity,
+имя, role, capabilities и relevant baseline. При смене — stale без эффекта.
+Нельзя искать по имени, выбирать замену или делать второй model request.
+Успех создаёт новый двухсекундный dispatch snapshot для тех же identities;
+старый ref и expiry не продлеваются. Подтверждение связано с точными
+параметрами и baseline, mapping выполняет доверенный владелец.
+Controller вправе сократить confirmation до min(now+30, task deadline)
+и machine deadline до остатка общего бюджета. Старый browser-путь неизменен.
+
+### Файлы и native ограничения
+
+SystemUIContracts.swift: строгие DTO/parser и общие system state/action.
+SystemUIAction.swift: MainActor facade и адаптер к общему engine.
+SystemUIAXSource.swift: metadata-only offer активного окна, local grant,
+полный bounded обход, retained refs и native actions. BrowserObservation.swift
+и BrowserAction.swift изменяются только для общего расширения выше.
+Stateful tests — tests/native/voice_trial/SystemUIChecks.swift и runner.
+SystemUIContracts не зависит от UIProposal; facade protocol находится
+в SystemUIAction. Старые native runners добавляют общий contracts source
+в compile inputs, не меняя ожиданий и alarm.
+Нет allowlist по имени приложения, фразе или подписи кнопки.
+
+Press использует объявленный AXPress, text — проверенный AXValue setter,
+scroll — ровно один объявленный AXScroll* action. Missing attribute не
+заменяется глобальным событием. Browser document scope остаётся отдельным;
+старый Safari grant не становится универсальным grant окна.
+
+Key/tab/shift_tab/escape есть в schema и fake-проверках. Native backend
+пока не выдаёт key capability: AXUIElementPostKeyboardEvent привязан к
+приложению, а CGEvent не гарантирует доставку точному окну. Native AC-06
+остаётся открытым до принятого window-bound механизма. Unsupported не
+засчитывается готовностью. Остальные части можно реализовать и проверить,
+но полный #159 и North Star до этого не принимаются.
 
 ## Передача и откат
 
