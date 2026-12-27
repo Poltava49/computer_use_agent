@@ -1,0 +1,131 @@
+import Foundation
+
+@MainActor
+protocol ComputerWindowGrantPort: AnyObject {
+    func offerWindow(deadline: TimeInterval) async -> SystemUIWindowOffer?
+    func authorizeWindow(_ token: UUID, taskDeadline: TimeInterval, deadline: TimeInterval) async -> Bool
+    func cancel()
+    func revoke() async
+}
+extension SystemUIExecutor: ComputerWindowGrantPort {}
+
+@MainActor
+protocol ComputerUsePresenting: ComputerConfirmationPort {
+    func consent(_ offer: SystemUIWindowOffer, deadline: TimeInterval,
+                 completion: @escaping @MainActor (UUID?) -> Void)
+    func status(_ text: String)
+}
+
+enum ComputerAppMode: Equatable {
+    case legacy, general, invalid
+    static func select(_ arguments: [String]) -> Self {
+        let flags = Array(arguments.dropFirst())
+        guard flags.contains("--computer-use") else { return .legacy }
+        return flags == ["--computer-use"] ? .general : .invalid
+    }
+}
+
+@MainActor
+final class ComputerUseOwner {
+    private final class Authorization { var deadline: TimeInterval? }
+    private let grant: any ComputerWindowGrantPort
+    private let presenter: any ComputerUsePresenting
+    private let controller: VoiceComputerController
+    private let authorization: Authorization
+    private let now: () -> TimeInterval
+    private let scheduler: any ComputerDeadlineScheduling
+    private var coordinator: ComputerUseCoordinator!
+    private var generation = UUID()
+    private var timer: (any ComputerDeadlineToken)?
+    private var pendingConsent: (@MainActor (UUID?) -> Void)?
+    private var running = false
+    private var startedController = false
+    private var cleaning = false
+    var busy: Bool { running || controller.busy }
+
+    static func compose(execution: any SystemUIExecutionPort,
+                        grant: any ComputerWindowGrantPort,
+                        planner: any ComputerPlanningPort,
+                        presenter: any ComputerUsePresenting,
+                        now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+                        scheduler: (any ComputerDeadlineScheduling)? = nil) -> ComputerUseOwner {
+        let authorization = Authorization()
+        let clock = scheduler ?? ComputerDeadlineScheduler(now: now)
+        let controller = VoiceComputerController(port: execution, planner: planner,
+            confirmation: presenter, authorized: {
+                guard let deadline = authorization.deadline else { return false }
+                let instant = now(); return instant.isFinite && instant < deadline
+            }, now: now, scheduler: clock)
+        return ComputerUseOwner(grant: grant, presenter: presenter, controller: controller,
+            authorization: authorization, now: now, scheduler: clock)
+    }
+    private init(grant: any ComputerWindowGrantPort, presenter: any ComputerUsePresenting,
+                 controller: VoiceComputerController, authorization: Authorization,
+                 now: @escaping () -> TimeInterval, scheduler: any ComputerDeadlineScheduling) {
+        self.grant = grant; self.presenter = presenter; self.controller = controller
+        self.authorization = authorization; self.now = now; self.scheduler = scheduler
+        coordinator = ComputerUseCoordinator(controller: controller,
+            indicator: { [weak self] addressed in
+                self?.presenter.status(addressed ? "Слушаю поручение…" : "Ожидаю «Саманта».")
+            }, completed: { [weak self] result in self?.completed(result) },
+            rejected: { [weak self] in self?.stop() })
+    }
+    func partial(_ text: String) { if !busy { coordinator.partial(text) } }
+    func final(_ text: String) {
+        guard !busy else { return }
+        guard case .success = TrialPlan.entry(text) else {
+            presenter.status("Начните с отдельного слова «Саманта» и произнесите поручение.")
+            return
+        }
+        let instant = now()
+        guard instant.isFinite else { presenter.status("Ошибка часов."); return }
+        let deadline = instant + 60, id = UUID()
+        generation = id; running = true; startedController = false
+        timer = scheduler.schedule(at: deadline) { [weak self] in self?.stop() }
+        Task {
+            let offer = await grant.offerWindow(deadline: min(instant + 3, deadline))
+            guard valid(id, deadline), let offer else { await abandon(id); return }
+            let token: UUID? = await withCheckedContinuation { continuation in
+                var replied = false
+                let reply: @MainActor (UUID?) -> Void = { [weak self] value in
+                    guard !replied else { return }; replied = true
+                    self?.pendingConsent = nil; continuation.resume(returning: value)
+                }
+                pendingConsent = reply
+                presenter.consent(offer, deadline: deadline, completion: reply)
+            }
+            guard valid(id, deadline), token == offer.token else { await abandon(id); return }
+            let authorized = await grant.authorizeWindow(offer.token, taskDeadline: deadline,
+                deadline: min(now() + 3, deadline))
+            guard valid(id, deadline), authorized else { await abandon(id); return }
+            authorization.deadline = deadline; startedController = true
+            coordinator.final(text, deadline: deadline)
+        }
+    }
+    private func valid(_ id: UUID, _ deadline: TimeInterval) -> Bool {
+        generation == id && running && now().isFinite && now() < deadline
+    }
+    private func abandon(_ id: UUID) async {
+        guard generation == id else { return }
+        generation = UUID(); authorization.deadline = nil
+        pendingConsent?(nil); presenter.cancel(); grant.cancel(); timer?.cancel()
+        await grant.revoke()
+        running = false; presenter.status("Команда не запущена. Доступ не подтверждён.")
+    }
+    func stop() {
+        generation = UUID(); authorization.deadline = nil; timer?.cancel()
+        pendingConsent?(nil); presenter.cancel()
+        guard running || controller.busy else { return }
+        if startedController { coordinator.cancel() }
+        else {
+            guard !cleaning else { return }; cleaning = true
+            grant.cancel()
+            Task { await grant.revoke(); cleaning = false; running = false; presenter.status("Остановлено.") }
+        }
+    }
+    private func completed(_ result: ComputerTaskResult) {
+        authorization.deadline = nil; timer?.cancel(); running = false
+        presenter.status("Статус: \(result.status.rawValue). Действий: \(result.actionCount). " +
+            (result.reason == .cleanupUnknown ? "Очистка не подтверждена. Повтор запрещён." : ""))
+    }
+}

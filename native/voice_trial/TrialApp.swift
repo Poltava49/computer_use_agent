@@ -927,9 +927,20 @@ struct TrialApp {
     static func main() {
         TrialLog.record(.appStarted)
         let app = NSApplication.shared
-        let trial = VoiceTrial()
-        app.setActivationPolicy(.regular)
-        app.delegate = trial
-        withExtendedLifetime(trial) { app.run() }
+        switch ComputerAppMode.select(CommandLine.arguments) {
+        case .invalid:
+            FileHandle.standardError.write(Data("Несовместимые флаги общего Computer Use.\n".utf8))
+            return
+        case .general:
+            let general = GeneralComputerApp()
+            app.setActivationPolicy(.accessory)
+            app.delegate = general
+            withExtendedLifetime(general) { app.run() }
+        case .legacy:
+            let trial = VoiceTrial()
+            app.setActivationPolicy(.regular)
+            app.delegate = trial
+            withExtendedLifetime(trial) { app.run() }
+        }
     }
 }
