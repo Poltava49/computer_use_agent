@@ -27,6 +27,8 @@ struct Gate {
     let browserAction: Browser? = nil
     let planner = Planner()
     let speech: Speech
+    struct Consent { let busy: Bool }
+    var browserDocumentConsent: Consent? = nil
     let classifier: Process? = nil
     let draftLocked = false
 """
@@ -38,7 +40,13 @@ let idle = Gate(speech: .init(retryBusy: false)).probe()
 let busy = Gate(speech: .init(retryBusy: true)).probe()
 print("idle canStart=\\(idle) expected=true")
 print("retryBusy canStart=\\(busy) expected=false")
-exit(idle && !busy ? 0 : 1)
+let ready = Gate(speech: .init(retryBusy: false),
+                 browserDocumentConsent: .init(busy: false)).probe()
+let consenting = Gate(speech: .init(retryBusy: false),
+                      browserDocumentConsent: .init(busy: true)).probe()
+print("consentIdle canStart=\\(ready) expected=true")
+print("consentBusy canStart=\\(consenting) expected=false")
+exit(idle && !busy && ready && !consenting ? 0 : 1)
 """
     )
     with tempfile.TemporaryDirectory() as folder:
