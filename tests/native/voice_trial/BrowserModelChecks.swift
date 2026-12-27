@@ -2,27 +2,53 @@ import Foundation
 import Darwin
 
 // Synthetic inputs only. No UI, audio capture, AX port, or action executor.
+#if !DIAGNOSTIC_CHECKS
 @main
+#endif
 struct BrowserModelChecks {
     @MainActor static func main() {
         Task { await run() }
         RunLoop.main.run()
     }
 
-    // Inspect the canonical result to distinguish an actual refusal from a process failure.
-    @MainActor static func evaluate(_ prompt: BrowserPrompt) async -> Data? {
+    struct Reply {
+        let data: Data?
+        var malformed = false
+
+        func report(input: BrowserPrompt, ok: Bool, elapsed: TimeInterval, diagnose: Bool) -> String {
+            let ms = Int(ceil(elapsed * 1000))
+            guard !ok else { return "pass ms=\(ms)" }
+            let failure = "fail ms=\(ms)"
+            guard diagnose else { return failure }
+            let kind: String
+            if elapsed >= 30 { kind = "technical" }
+            else if malformed { kind = "format" }
+            else if let data {
+                switch input.parse(data) {
+                case .press: kind = "wrong_press"
+                case .clarify: kind = "wrong_clarify"
+                case .rejected: kind = "wrong_unsupported"
+                }
+            } else { kind = "technical" }
+            return failure + " kind=" + kind
+        }
+    }
+
+    @MainActor static func evaluate(_ prompt: BrowserPrompt, spawn: TrialPlanner.Spawn? = nil,
+                                    timeout: TimeInterval = 30) async -> Reply {
         let planner = TrialPlanner(measure: { _, _ in })
         return await withCheckedContinuation { done in
             var finished = false
-            planner.startBrowserProvider(prompt) { data in
+            var malformed = false
+            planner.startBrowserProvider(prompt, spawn: spawn, onMalformed: { malformed = true }) { data in
                 guard !finished else { return }
                 finished = true
-                done.resume(returning: data)
+                done.resume(returning: Reply(data: data, malformed: malformed))
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 30) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
                 guard !finished else { return }
                 finished = true
-                planner.stop { done.resume(returning: nil) }
+                planner.stop { done.resume(returning: Reply(data: nil)) }
             }
         }
     }
@@ -47,10 +73,10 @@ struct BrowserModelChecks {
         }
     }
 
-    static func cases() -> [Case] {
-        if CommandLine.arguments.count > 1 {
-            guard CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--holdout",
-                  let data = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])),
+    static func cases(_ args: [String]) -> [Case] {
+        if !args.isEmpty {
+            guard args.count == 2, args[0] == "--holdout",
+                  let data = try? Data(contentsOf: URL(fileURLWithPath: args[1])),
                   let items = try? JSONDecoder().decode([HeldOut].self, from: data),
                   items.count == 5 else { exit(2) }
             let cases = items.compactMap { $0.validated() }
@@ -72,15 +98,18 @@ struct BrowserModelChecks {
 
     @MainActor static func run() async {
         var failed = false
-        for (names, request, index) in cases() {
+        var args = Array(CommandLine.arguments.dropFirst())
+        let diagnose = args.first == "--diagnose"
+        if diagnose { args.removeFirst() }
+        for (names, request, index) in cases(args) {
             let targets = names.compactMap { BrowserTarget(ref: UUID().uuidString, name: $0, expanded: false) }
             guard targets.count == names.count,
                   let observation = BrowserObservation(snapshotID: UUID().uuidString, targets: targets),
                   let input = BrowserPrompt(request, observation) else { exit(2) }
             let start = ProcessInfo.processInfo.systemUptime
-            let data = await evaluate(input)
+            let reply = await evaluate(input)
+            let data = reply.data
             let elapsed = ProcessInfo.processInfo.systemUptime - start
-            let ms = Int(ceil(elapsed * 1000))
             let match: Bool
             switch index {
             case .none:
@@ -91,7 +120,7 @@ struct BrowserModelChecks {
             case .some(let position): match = input.parse(data) == .press(targets[position].ref)
             }
             let ok = match && elapsed < 30
-            print("\(ok ? "pass" : "fail") ms=\(ms)")
+            print(reply.report(input: input, ok: ok, elapsed: elapsed, diagnose: diagnose))
             failed = failed || !ok
         }
         exit(failed ? 1 : 0)

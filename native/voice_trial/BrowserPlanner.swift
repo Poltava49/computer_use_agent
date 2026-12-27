@@ -76,7 +76,6 @@ struct BrowserPrompt {
         \(json)<turn|>
         <|turn>model
 
-
         """
         let clarify = #"{"action":"clarify"}"#
         let unsupported = #"{"action":"unsupported"}"#
@@ -115,12 +114,17 @@ extension TrialPlanner {
     }
 
     func startBrowserProvider(_ input: BrowserPrompt, spawn: Spawn? = nil,
+                              onMalformed: @escaping () -> Void = {},
                               completion: @escaping (Data?) -> Void) {
         guard !busy else { completion(nil); return }
         let launch: Spawn = spawn ?? { process, text, output in
             try Self.launchConfigured(process, prompt: text, output: output, grammar: input.providerGrammar,
                                       tokens: 1, context: 16384, stopAtMarker: false, backend: .metal)
         }
-        run(input.prompt, limit: 256, spawn: launch) { completion(input.providerCanonical($0)) }
+        run(input.prompt, limit: 256, spawn: launch) { raw in
+            let json = input.providerCanonical(raw)
+            if raw != nil && json == nil { onMalformed() }
+            completion(json)
+        }
     }
 }

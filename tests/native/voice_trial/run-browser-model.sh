@@ -2,10 +2,13 @@
 set -eu
 [ "${1:-}" = --model ] || exit 2
 shift
+diagnose=0
+if [ "${1:-}" = --diagnose ]; then diagnose=1; shift; fi
 if [ "$#" -ne 0 ]; then
     [ "$#" -eq 2 ] && [ "$1" = --holdout ] && [ -f "$2" ] || exit 2
     case "$2" in /*) ;; *) set -- --holdout "$PWD/$2" ;; esac
 fi
+if [ "$diagnose" = 1 ]; then set -- --diagnose "$@"; fi
 cd "$(dirname "$0")/../../.."
 mkdir -p build/swift-cache
 cache=$(cd -P build/swift-cache && pwd -P)
