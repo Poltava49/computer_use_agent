@@ -37,6 +37,7 @@ enum BrowserValidation: Sendable { case ready, expanded, stale, denied, unavaila
 enum BrowserPressAttempt: Sendable { case notSent, attempted(ack: Bool) }
 
 protocol BrowserPort: AnyObject, Sendable {
+    var lastFailure: BrowserReason? { get }
     func observe(deadline: TimeInterval) -> BrowserObservation?
     func validate(snapshotID: String, targetRef: String, deadline: TimeInterval) -> BrowserValidation
     func press(snapshotID: String, targetRef: String, claim: @Sendable () -> Bool) -> BrowserPressAttempt
@@ -44,15 +45,21 @@ protocol BrowserPort: AnyObject, Sendable {
 }
 
 // The source retains native identities. It must revalidate their context on every read.
+extension BrowserPort { var lastFailure: BrowserReason? { nil } }
+
 protocol BrowserSource: AnyObject, Sendable {
+    var lastFailure: BrowserReason? { get }
     func read(deadline: TimeInterval) -> [BrowserTarget]?
     func current(targetRef: String, deadline: TimeInterval) -> BrowserTarget?
     func press(targetRef: String) -> Bool
     func clear()
 }
 
+extension BrowserSource { var lastFailure: BrowserReason? { nil } }
+
 // The owner confines this object and its source to a single serial worker.
 final class BrowserObservationPort: BrowserPort, @unchecked Sendable {
+    private(set) var lastFailure: BrowserReason?
     private let source: BrowserSource
     private let now: @Sendable () -> TimeInterval
     private var snapshot: BrowserObservation?
@@ -67,36 +74,62 @@ final class BrowserObservationPort: BrowserPort, @unchecked Sendable {
 
     func observe(deadline: TimeInterval) -> BrowserObservation? {
         clear()
+        lastFailure = nil
         guard deadline.isFinite, now() < deadline,
               let targets = source.read(deadline: deadline), now() < deadline,
               let result = BrowserObservation(snapshotID: UUID().uuidString, targets: targets)
-        else { source.clear(); return nil }
+        else {
+            lastFailure = source.lastFailure
+            source.clear()
+            return nil
+        }
         snapshot = result
         expiry = deadline
         return result
     }
 
     func validate(snapshotID: String, targetRef: String, deadline: TimeInterval) -> BrowserValidation {
+        lastFailure = nil
         guard deadline.isFinite, now() < min(deadline, expiry),
               let snapshot, snapshot.snapshotID == snapshotID,
-              let original = snapshot.targets.first(where: { $0.ref == targetRef }),
-              let current = source.current(targetRef: targetRef, deadline: min(deadline, expiry)),
-              current.ref == original.ref, current.name == original.name,
-              now() < min(deadline, expiry) else { return .stale }
+              let original = snapshot.targets.first(where: { $0.ref == targetRef }) else { return .stale }
+        guard let current = source.current(targetRef: targetRef, deadline: min(deadline, expiry)) else {
+            lastFailure = source.lastFailure
+            return .stale
+        }
+        guard current.ref == original.ref, current.name == original.name else {
+            lastFailure = .targetChanged
+            return .stale
+        }
+        guard now() < min(deadline, expiry) else { lastFailure = .expired; return .stale }
         return current.expanded ? .expanded : .ready
     }
 
     func press(snapshotID: String, targetRef: String, claim: @Sendable () -> Bool) -> BrowserPressAttempt {
+        lastFailure = nil
         guard !attempted, let snapshot, snapshot.snapshotID == snapshotID,
               let original = snapshot.targets.first(where: { $0.ref == targetRef }),
-              !original.expanded,
-              validate(snapshotID: snapshotID, targetRef: targetRef, deadline: expiry) == .ready,
-              now() < expiry, claim() else { return .notSent }
+              !original.expanded else { return .notSent }
+        let validation = validate(snapshotID: snapshotID, targetRef: targetRef, deadline: expiry)
+        guard validation == .ready else {
+            if lastFailure == nil {
+                switch validation {
+                case .expanded: lastFailure = .expanded
+                case .stale: lastFailure = .stale
+                case .denied: lastFailure = .denied
+                case .unavailable: lastFailure = .unavailable
+                case .ready: break
+                }
+            }
+            return .notSent
+        }
+        guard now() < expiry, claim() else { return .notSent }
         attempted = true
         return .attempted(ack: source.press(targetRef: targetRef))
     }
 
     func clear() {
+        lastFailure = nil
         snapshot = nil
         expiry = 0
         attempted = false

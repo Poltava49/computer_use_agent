@@ -63,6 +63,10 @@ enum TrialLog {
         category: "trial"
     )
 
+    static func browserRejected(_ diagnostic: BrowserDiagnostic, attempt: Int) {
+        logger.notice("\(diagnostic.line(attempt: attempt), privacy: .public)")
+    }
+
     static func record(_ event: Event, attempt: Int = 0, code: Int? = nil) {
         if let code {
             logger.notice("event=\(event.rawValue, privacy: .public) attempt=\(attempt, privacy: .public) code=\(code, privacy: .public)")
