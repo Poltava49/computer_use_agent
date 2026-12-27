@@ -87,6 +87,7 @@ final class CodexComputerPlanningPort: ComputerPlanningPort {
     private var quarantined = false
     private var retainedHelper: CodexComputerProcessHold?
     private(set) var diagnostics: CodexComputerDiagnostics?
+    private(set) var transportFailure: ComputerPlannerFailure?
     var busy: Bool { active != nil || quarantined }
 
     init(configuration: CodexComputerConfiguration,
@@ -119,7 +120,7 @@ final class CodexComputerPlanningPort: ComputerPlanningPort {
         guard let frame = try? JSONSerialization.data(withJSONObject: request, options: [.sortedKeys]),
               frame.count <= 262144 else { completion(.failure(.protocolError)); return }
         let operation = Operation(input, started: started, completion: completion)
-        active = operation; diagnostics = nil
+        active = operation; diagnostics = nil; transportFailure = nil
         let invocation = CodexComputerInvocation(configuration: configuration, frame: frame, deadline: deadline)
         let token = operation.cancellation, id = operation.id, run = runner
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
@@ -153,6 +154,8 @@ final class CodexComputerPlanningPort: ComputerPlanningPort {
     private func finish(_ id: UUID, _ output: CodexComputerOutput) {
         guard let operation = active, operation.id == id else { return }
         active = nil
+        transportFailure = output.failure
+        let decoded = output.reply.map { decode($0, input: operation.input) }
         if !output.cleanupKnown {
             quarantined = true; retainedHelper = output.hold
             operation.completion?(.failure(.cleanupUnknown))
@@ -161,8 +164,7 @@ final class CodexComputerPlanningPort: ComputerPlanningPort {
         }
         if operation.stopping {
             // A reaped helper may still report failed cleanup of its Codex group.
-            let reply = output.reply.map { decode($0, input: operation.input) }
-            if output.failure == .cleanupUnknown || reply == .failure(.cleanupUnknown) {
+            if output.failure == .cleanupUnknown || decoded == .failure(.cleanupUnknown) {
                 quarantined = true
                 operation.settlers.forEach { $0(.cleanupUnknown) }
                 return
@@ -180,10 +182,25 @@ final class CodexComputerPlanningPort: ComputerPlanningPort {
             if failure == .cleanupUnknown { quarantined = true }
             operation.completion?(.failure(failure)); return
         }
-        let result = output.reply.map { decode($0, input: operation.input) }
-            ?? .failure(.protocolError)
+        let result = decoded ?? .failure(.protocolError)
         if case .failure(.cleanupUnknown) = result { quarantined = true }
         operation.completion?(result)
+    }
+
+    nonisolated static func cleanupAcknowledged(_ data: Data) -> Bool {
+        guard let root = SystemUIJSON.object(data, maxBytes: 1048576),
+              let value = SystemUIValidation.fields(root,
+                ["schema_version", "status", "reason", "response", "diagnostics"]),
+              SystemUIValidation.integer(value["schema_version"]) == 1,
+              let status = value["status"] as? String,
+              ["completed", "failed", "cancelled"].contains(status),
+              let reason = value["reason"] as? String,
+              let report = readDiagnostics(value["diagnostics"], reason: reason),
+              !report.cleanupFailed else { return false }
+        if status == "completed" {
+            return reason == "complete" && value["response"] is [String: Any]
+        }
+        return value["response"] is NSNull && (status != "cancelled" || reason == "cancelled")
     }
 
     private func decode(_ data: Data, input: ComputerPlannerInput) -> Result<Data, ComputerPlannerFailure> {
@@ -225,7 +242,7 @@ final class CodexComputerPlanningPort: ComputerPlanningPort {
         }
     }
 
-    private static func readDiagnostics(_ raw: Any?, reason: String) -> CodexComputerDiagnostics? {
+    nonisolated private static func readDiagnostics(_ raw: Any?, reason: String) -> CodexComputerDiagnostics? {
         guard ["complete", "invalid_input", "provider_error", "protocol_error", "forbidden_tool",
                "deadline", "cancelled", "output_limit", "spawn_failed", "cleanup_failed",
                "io_failed"].contains(reason) else { return nil }
@@ -290,23 +307,45 @@ private enum CodexComputerWorker {
         }
         let parentClosed = close([input.fileHandleForReading, output.fileHandleForWriting])
         let result = exchange(invocation, cancellation, process, reader, writer)
-        let pipesClosed = close(result.writerClosed ? [reader] : [reader, writer])
-        var known = parentClosed && pipesClosed
+        var known = parentClosed
         if process.isRunning {
             // Process owns the child relationship; never signal a remembered raw PID.
             process.terminate()
             known = exited.wait(timeout: .now() + 2) == .success && known
         }
         if process.isRunning { known = false }
+        // The helper reports cleanup of its own Codex group after handling TERM.
+        // Reaping only the helper is not evidence that that group was drained.
+        let reply = known ? drain(reader, initial: result.reply ?? Data()) : nil
+        let pipesClosed = close(result.writerClosed ? [reader] : [reader, writer])
+        known = known && pipesClosed && reply.map(CodexComputerPlanningPort.cleanupAcknowledged) == true
         guard known else {
-            return CodexComputerOutput(failure: .cleanupUnknown, cleanupKnown: false,
-                                       hold: CodexComputerProcessHold(process))
+            return CodexComputerOutput(reply: reply, failure: result.failure ?? .cleanupUnknown,
+                cleanupKnown: false, hold: process.isRunning ? CodexComputerProcessHold(process) : nil)
         }
-        if let failure = result.failure { return CodexComputerOutput(failure: failure) }
+        if let failure = result.failure { return CodexComputerOutput(reply: reply, failure: failure) }
         guard process.terminationReason == .exit, process.terminationStatus == 0 else {
             return CodexComputerOutput(failure: .providerError)
         }
-        return CodexComputerOutput(reply: result.reply)
+        return CodexComputerOutput(reply: reply)
+    }
+
+    private static func drain(_ reader: FileHandle, initial: Data) -> Data? {
+        var data = initial
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.2
+        while ProcessInfo.processInfo.systemUptime < deadline {
+            var bytes = [UInt8](repeating: 0, count: 4096)
+            let count = Darwin.read(reader.fileDescriptor, &bytes, bytes.count)
+            if count == 0 { return data }
+            if count > 0 {
+                guard data.count + count <= 1048576 else { return nil }
+                data.append(contentsOf: bytes.prefix(count))
+            } else if errno == EAGAIN || errno == EINTR {
+                var descriptor = pollfd(fd: reader.fileDescriptor, events: Int16(POLLIN), revents: 0)
+                _ = poll(&descriptor, 1, 10)
+            } else { return nil }
+        }
+        return nil
     }
 
     private static func nonblocking(_ descriptor: Int32) -> Bool {
@@ -379,6 +418,7 @@ private enum CodexComputerWorker {
                         result.failure = .protocolError; return result
                     }
                     received.append(contentsOf: bytes.prefix(count))
+                    result.reply = received
                 } else if count == 0 { eof = true }
                 else if errno != EAGAIN && errno != EINTR {
                     result.failure = .providerError; return result

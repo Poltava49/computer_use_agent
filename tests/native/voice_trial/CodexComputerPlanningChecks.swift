@@ -137,17 +137,28 @@ private final class Clock: @unchecked Sendable {
             to: configuration.helper, atomically: true, encoding: .utf8)
         let oversized = CodexComputerPlanningPort(configuration: configuration)
         check(await execute(oversized, input(deadline: ProcessInfo.processInfo.systemUptime + 5))
-                == .failure(.protocolError), "fake helper output bound")
-        check(!oversized.busy, "oversized helper cleaned up")
-        try "import sys,time\nsys.stdin.buffer.read()\ntime.sleep(10)\n".write(
+                == .failure(.cleanupUnknown), "oversized helper has no child cleanup acknowledgement")
+        check(oversized.busy, "oversized helper without acknowledgement remains quarantined")
+        check(oversized.transportFailure == .protocolError, "primary output bound failure retained")
+        // This fixture owns no Codex children; its explicit ACK proves that boundary.
+        var cancellationReply = try JSONSerialization.jsonObject(with: good) as! [String: Any]
+        cancellationReply["status"] = "cancelled"
+        cancellationReply["reason"] = "cancelled"
+        cancellationReply["response"] = NSNull()
+        let cancellationJSON = String(data: try JSONSerialization.data(
+            withJSONObject: cancellationReply, options: [.sortedKeys]), encoding: .utf8)!
+        let cancellationHandler = "import signal,sys,pathlib\nACK=" + String(reflecting: cancellationJSON)
+            + "\ndef stop(signum, frame):\n sys.stdout.write(ACK + '\\n')\n sys.stdout.flush()\n raise SystemExit(0)\n"
+            + "signal.signal(signal.SIGTERM, stop)\nsys.stdin.buffer.read()\n"
+        try (cancellationHandler + "while True: signal.pause()\n").write(
             to: configuration.helper, atomically: true, encoding: .utf8)
         let expiredHelper = CodexComputerPlanningPort(configuration: configuration)
-        check(await execute(expiredHelper, input(deadline: ProcessInfo.processInfo.systemUptime + 0.1))
+        check(await execute(expiredHelper, input(deadline: ProcessInfo.processInfo.systemUptime + 1))
                 == .failure(.deadline), "fake helper deadline")
         check(!expiredHelper.busy, "deadline helper cleaned up")
         let marker = directory.appendingPathComponent("started")
-        let cancellableHelper = "import sys,time,pathlib\nsys.stdin.buffer.read()\npathlib.Path("
-            + String(reflecting: marker.path) + ").touch()\ntime.sleep(10)\n"
+        let cancellableHelper = cancellationHandler + "pathlib.Path("
+            + String(reflecting: marker.path) + ").touch()\nwhile True: signal.pause()\n"
         try cancellableHelper.write(to: configuration.helper, atomically: true, encoding: .utf8)
         let cancelledHelper = CodexComputerPlanningPort(configuration: configuration)
         var cancelledPublished = false
