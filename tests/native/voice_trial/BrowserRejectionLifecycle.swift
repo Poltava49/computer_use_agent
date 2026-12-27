@@ -51,6 +51,7 @@ private final class DiagnosticPort: BrowserPort, @unchecked Sendable {
 private final class DiagnosticSource: BrowserSource, @unchecked Sendable {
     var lastFailure: BrowserReason?
     var failing = true
+    var expandsDuringPress = false
     var reads = 0
     var checks = 0
     let ref = UUID().uuidString
@@ -63,6 +64,10 @@ private final class DiagnosticSource: BrowserSource, @unchecked Sendable {
 
     func current(targetRef: String, deadline: TimeInterval) -> BrowserTarget? {
         checks += 1
+        if expandsDuringPress {
+            lastFailure = nil
+            return BrowserTarget(ref: ref, name: "local", expanded: checks == 2)
+        }
         lastFailure = BrowserReason(rawValue: "context_changed")!
         return nil
     }
@@ -203,6 +208,15 @@ enum BrowserRejectionLifecycle {
         await run(bridge, expected: ["proposed", "validate_stale/context_changed", "rejected"],
                   choice: .press(source.ref))
         precondition(source.reads == 3 && source.checks == 1)
+
+        let changed = DiagnosticSource()
+        changed.failing = false
+        changed.expandsDuringPress = true
+        let live = BrowserObservationPort(source: changed, now: { 1 })
+        await run(live, expected: ["proposed", "press_not_sent/expanded", "rejected"],
+                  choice: .press(changed.ref))
+        precondition(changed.reads == 1 && changed.checks == 2)
+
         let port = DiagnosticPort()
         port.noSnapshot = true
         for reason in ["access_denied", "safari_inactive", "window_unavailable", "document_mismatch",
