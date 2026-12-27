@@ -31,7 +31,7 @@ final class TrialPlanner {
     }
 
     #if FAST_RESPONSE
-    let fast = FastResponse()
+    let fast = FastResponse.shared
     var busy: Bool { running != nil || fast.busy }
     #else
     var busy: Bool { running != nil }
