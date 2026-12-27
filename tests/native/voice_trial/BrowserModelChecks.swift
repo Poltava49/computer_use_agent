@@ -105,6 +105,19 @@ struct BrowserModelChecks {
     @MainActor static func run() async {
         var failed = false
         var args = Array(CommandLine.arguments.dropFirst())
+        #if RESIDENT_MODEL
+        guard args.first == "--fast-response" else { exit(2) }
+        args.removeFirst()
+        let started = ProcessInfo.processInfo.systemUptime
+        let owner = FastResponse.shared
+        while owner.state == .loading {
+            guard ProcessInfo.processInfo.systemUptime - started < 60 else { exit(3) }
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let warm = ProcessInfo.processInfo.systemUptime - started
+        print("load ms=\(Int(ceil(warm * 1000)))")
+        guard owner.state == .ready else { exit(3) }
+        #endif
         let diagnose = args.first == "--diagnose"
         if diagnose { args.removeFirst() }
         for (names, request, index) in cases(args) {

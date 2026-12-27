@@ -21,6 +21,10 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }()
     private var browserTrial = BrowserTrial(Array(CommandLine.arguments.dropFirst()))
     private var browserAction: BrowserAction?
+    private var browserDocumentConsent: BrowserDocumentConsent?
+    private var browserDocumentProposal: (button: NSButton, offer: BrowserDocumentOffer,
+                                          generation: Int, panel: BrowserPanel)?
+    private var browserOrigin: String?
     private var browserProposal: (button: NSButton, token: UUID, generation: Int,
                                   panel: BrowserPanel, timing: BrowserTiming)?
     private let windowAction = WindowAction()
@@ -197,14 +201,28 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         if browserTrial != .off {
             draft.scroll.isHidden = true
             example.stringValue = "«Саманта, раскрой …»"
-            guard case .document(let url) = browserTrial, let port = SystemBrowserPort(allowedDocument: url) else {
+            let port: SystemBrowserPort?
+            let description: String
+            switch browserTrial {
+            case .active:
+                port = SystemBrowserPort(activeDocument: true)
+                description = "После команды разрешите чтение текущей HTTPS-страницы. Разрешение действует только для одной команды."
+            case .document(let url):
+                port = SystemBrowserPort(allowedDocument: url)
+                description = url.path
+            default:
+                port = nil
+                description = ""
+            }
+            guard let port else {
                 browserTrial = .invalid
-                consent.stringValue = "Укажите --browser-document и абсолютный путь к локальному HTML."
+                consent.stringValue = "Выберите --browser-active либо --browser-document с абсолютным путём к HTML. Режимы нельзя совмещать."
                 startButton.isEnabled = false
                 return
             }
             browserAction = BrowserAction(port: port)
-            consent.stringValue = "Нажмите «Начать», переключитесь в Safari и произнесите команду. Имена кнопок получит локальная модель. Проверьте предложение перед нажатием.\n" + url.path
+            browserDocumentConsent = browserTrial == .active ? BrowserDocumentConsent(source: port) : nil
+            consent.stringValue = "Нажмите «Начать», переключитесь в Safari и произнесите команду. Имена кнопок получит локальная модель. Проверьте предложение перед нажатием.\n" + description
             return
         }
         switch mode.indexOfSelectedItem {
@@ -224,6 +242,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private var canStart: Bool {
         browserTrial != .invalid && browserAction?.busy != true && browserAction?.locked != true &&
+            browserDocumentConsent?.busy != true &&
             launch.deadline == nil && !launch.locked && !draftLocked && !windowAction.busy && !planner.busy && !speech.retryBusy && classifier == nil
     }
 
@@ -340,6 +359,13 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func finish(_ message: String, requestCompleted: Bool = false,
                         outcome: WakeSession.Outcome = .stop) {
+        browserDocumentProposal?.panel.orderOut(nil)
+        browserDocumentProposal = nil
+        browserOrigin = nil
+        browserDocumentConsent?.stop { [weak self] in
+            guard let self else { return }
+            self.startButton.isEnabled = self.canStart
+        }
         browserProposal?.panel.orderOut(nil)
         browserProposal = nil
         let browserUncertain = browserAction?.stop { [weak self] in
@@ -416,7 +442,8 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 return
             }
             if browserAction != nil {
-                planBrowser(request, generation: expected)
+                if browserTrial == .active { authorizeBrowserDocument(request, generation: expected) }
+                else { planBrowser(request, generation: expected) }
                 return
             }
             if usesAuto {
@@ -530,6 +557,36 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
     }
 
+    private func authorizeBrowserDocument(_ request: String, generation: Int) {
+        guard let browserDocumentConsent, let deadline = launch.deadline else { return }
+        status.stringValue = "Проверяю источник активной страницы Safari…"
+        browserDocumentConsent.begin(generation: generation, deadline: deadline, onOffer: { [weak self] offer in
+            guard let self, self.active(generation) else { return }
+            let confirm = NSButton(title: "Разрешить чтение", target: self,
+                                   action: #selector(self.confirmBrowserDocument))
+            let cancel = NSButton(title: "Отмена", target: self, action: #selector(self.stop))
+            let panel = BrowserPanel(documentOrigin: offer.origin, confirm: confirm, cancel: cancel)
+            self.browserDocumentProposal = (confirm, offer, generation, panel)
+            panel.orderFrontRegardless()
+            self.status.stringValue = "Разрешите чтение текущей страницы в панели над Safari."
+        }, onReady: { [weak self] in
+            guard let self, self.active(generation) else { return }
+            self.planBrowser(request, generation: generation)
+        }, onFailure: { [weak self] in
+            guard let self, self.active(generation) else { return }
+            self.finish("Не удалось разрешить чтение текущего HTTPS-документа Safari. Страница или окно могли измениться.")
+        })
+    }
+
+    @objc private func confirmBrowserDocument(_ sender: NSButton) {
+        guard let proposal = browserDocumentProposal, sender === proposal.button,
+              active(proposal.generation) else { return }
+        browserDocumentProposal = nil
+        proposal.panel.orderOut(nil)
+        browserOrigin = proposal.offer.origin
+        browserDocumentConsent?.authorize(token: proposal.offer.token, generation: proposal.generation)
+    }
+
     private func planBrowser(_ request: String, generation: Int) {
         guard let browserAction, let deadline = launch.deadline else { return }
         status.stringValue = "Проверяю кнопки Safari…"
@@ -553,7 +610,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .proposed(let token, let name):
                 let confirm = NSButton(title: "Раскрыть", target: self, action: #selector(self.confirmBrowser))
                 let cancel = NSButton(title: "Отмена", target: self, action: #selector(self.stop))
-                let panel = BrowserPanel(name: name, confirm: confirm, cancel: cancel)
+                let panel = BrowserPanel(name: name, origin: self.browserOrigin, confirm: confirm, cancel: cancel)
                 panel.orderFrontRegardless()
                 let timing = BrowserTiming(offeredAt: ProcessInfo.processInfo.systemUptime)
                 self.browserProposal = (confirm, token, generation, panel, timing)
