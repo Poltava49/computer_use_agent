@@ -155,7 +155,8 @@ struct BrowserObservation: Sendable, Equatable {
     }
 
     init?(ui: UIObservation) {
-        guard ui.elements.allSatisfy({ BrowserTarget(ui: $0) != nil }) else { return nil }
+        guard !ui.elements.isEmpty, ui.elements.count <= 16,
+              ui.elements.allSatisfy({ BrowserTarget(ui: $0) != nil }) else { return nil }
         self.ui = ui
     }
 }

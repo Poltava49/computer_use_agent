@@ -23,6 +23,7 @@ enum SystemUIValidation {
     }
     static func integer(_ value: Any?) -> Int? {
         guard let number = value as? NSNumber, CFGetTypeID(number) != CFBooleanGetTypeID(),
+              !["f", "d"].contains(String(cString: number.objCType)),
               number.doubleValue.isFinite, number.doubleValue.rounded() == number.doubleValue,
               number.doubleValue >= 0, number.doubleValue <= 9007199254740991 else { return nil }
         return number.intValue

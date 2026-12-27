@@ -52,6 +52,35 @@ final class SystemUIExecutor: SystemUIExecutionPort {
         return !locked && !revoking && !working && instant.isFinite &&
             deadline.isFinite && instant < deadline
     }
+    func offerWindow(deadline: TimeInterval) async -> SystemUIWindowOffer? {
+        guard ready(deadline), gate == nil,
+              let owner = source as? any SystemUIAuthorizationSource else { return nil }
+        working = true
+        let token = generation
+        let offer: SystemUIWindowOffer? = await withCheckedContinuation { continuation in
+            worker.async { continuation.resume(returning: owner.offerWindow(deadline: deadline)) }
+        }
+        working = false
+        guard generation == token, !revoking, now().isFinite, now() < deadline else { return nil }
+        return offer
+    }
+    func authorizeWindow(_ token: UUID, taskDeadline: TimeInterval,
+                         deadline: TimeInterval) async -> Bool {
+        guard ready(deadline), gate == nil, taskDeadline.isFinite, now() < taskDeadline,
+              let owner = source as? any SystemUIAuthorizationSource else { return false }
+        working = true
+        let version = generation
+        let accepted: Bool = await withCheckedContinuation { continuation in
+            worker.async {
+                continuation.resume(returning: owner.authorizeWindow(token, taskDeadline: taskDeadline,
+                                                                       deadline: deadline))
+            }
+        }
+        working = false
+        guard generation == version, !revoking, now().isFinite,
+              now() < deadline, now() < taskDeadline else { return false }
+        return accepted
+    }
     func observe(deadline: TimeInterval) async -> SystemUIObservation? {
         guard ready(deadline), gate == nil else { return nil }
         working = true
@@ -143,6 +172,7 @@ final class SystemUIExecutor: SystemUIExecutionPort {
     func cancel() {
         generation &+= 1
         if gate?.cancel() == true { executor.markUnknown() }
+        worker.async { [source] in source.revoke() }
     }
     func revoke() async {
         cancel(); revoking = true
@@ -154,3 +184,18 @@ final class SystemUIExecutor: SystemUIExecutionPort {
 }
 
 extension SystemUISource { var lastReason: String { "unsupported" } }
+
+struct SystemUIWindowOffer: Sendable {
+    let token: UUID
+    let application: String
+    let title: String
+}
+
+// Only a trusted local owner may call authorize, after displaying this exact offer.
+// This protocol is deliberately separate from model-facing planning/execution.
+protocol SystemUIAuthorizationSource: SystemUISource {
+    func offerWindow(deadline: TimeInterval) -> SystemUIWindowOffer?
+    func authorizeWindow(_ token: UUID, taskDeadline: TimeInterval,
+                         deadline: TimeInterval) -> Bool
+}
+
