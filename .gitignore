@@ -16,3 +16,5 @@ dist/
 artifacts/
 *.log
 .audit-requirements.txt
+
+/.local/signing/
