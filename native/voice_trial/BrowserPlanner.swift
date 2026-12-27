@@ -1,9 +1,17 @@
 import Foundation
 
 enum BrowserTrial: Equatable {
-    case off, invalid, document(URL)
+    case off, invalid, active, document(URL)
 
     init(_ args: [String]) {
+        if args.contains("--browser-active") {
+            guard args.filter({ $0 == "--browser-active" }).count == 1,
+                  args.filter({ $0 == "--browser-trial" }).count == 1,
+                  !args.contains("--browser-document"), !args.contains("--legacy-trial"),
+                  !args.contains("--window-trial") else { self = .invalid; return }
+            self = .active
+            return
+        }
         guard args.contains("--browser-trial"), !args.contains("--legacy-trial"),
               !args.contains("--window-trial") else { self = .off; return }
         let indices = args.indices.filter { args[$0] == "--browser-document" }

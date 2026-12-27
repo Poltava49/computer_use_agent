@@ -14,10 +14,24 @@ final class BrowserPanel: NSPanel {
     override var canBecomeKey: Bool { false }
     override var canBecomeMain: Bool { false }
 
-    init(name: String, confirm: NSButton, cancel: NSButton) {
-        let title = NSTextField(labelWithString: "Safari · Раскрыть кнопку?")
+    convenience init(name: String, origin: String? = nil, confirm: NSButton, cancel: NSButton) {
+        self.init(header: "Safari · Раскрыть кнопку?",
+                  detail: (origin.map { $0 + "\n" } ?? "") + name,
+                  confirm: confirm, cancel: cancel)
+    }
+
+    convenience init(documentOrigin: String, confirm: NSButton, cancel: NSButton) {
+        self.init(header: "Safari · Разрешить чтение страницы?",
+                  detail: documentOrigin + "\nТолько текущая страница и одна команда. "
+                    + "Названия подходящих кнопок получит локальная модель. "
+                    + "Действие потребует отдельного подтверждения.",
+                  confirm: confirm, cancel: cancel)
+    }
+
+    private init(header: String, detail: String, confirm: NSButton, cancel: NSButton) {
+        let title = NSTextField(labelWithString: header)
         title.font = .boldSystemFont(ofSize: 17)
-        let label = NSTextField(wrappingLabelWithString: name)
+        let label = NSTextField(wrappingLabelWithString: detail)
         label.widthAnchor.constraint(equalToConstant: 400).isActive = true
         label.lineBreakMode = .byCharWrapping
         label.maximumNumberOfLines = 0
