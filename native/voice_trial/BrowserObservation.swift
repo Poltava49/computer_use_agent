@@ -1,7 +1,7 @@
 // Copyright 2026 Computer Use Agent contributors
 import Foundation
 
-struct BrowserTarget: Sendable, Codable, Equatable {
+struct BrowserTarget: Sendable, Encodable, Equatable {
     let ref: String
     let name: String
     let expanded: Bool
@@ -25,7 +25,9 @@ struct BrowserObservation: Sendable, Equatable {
     init?(snapshotID: String, targets: [BrowserTarget]) {
         guard UUID(uuidString: snapshotID) != nil, snapshotID.utf8.count == 36,
               (1...16).contains(targets.count),
-              Set(targets.map(\.ref)).count == targets.count else { return nil }
+              Set(targets.compactMap { UUID(uuidString: $0.ref) }).count == targets.count,
+              !targets.contains(where: { UUID(uuidString: $0.ref) == UUID(uuidString: snapshotID) })
+        else { return nil }
         self.snapshotID = snapshotID
         self.targets = targets
     }
@@ -113,7 +115,8 @@ enum BrowserTree {
         var pending = [(root, 0)]
         while let (id, depth) = pending.popLast() {
             guard depth <= 32, result.count < 512, result[id] == nil,
-                  let node = read(id) else { return nil }
+                  let node = read(id), node.children.count <= 512,
+                  result.count + pending.count + node.children.count < 512 else { return nil }
             result[id] = node
             pending.append(contentsOf: node.children.map { ($0, depth + 1) })
         }
