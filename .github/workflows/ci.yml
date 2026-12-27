@@ -41,6 +41,7 @@ jobs:
       - run: sh tests/native/voice_trial/run-resident-browser-checks.sh
       - run: sh tests/native/voice_trial/run-browser-rejection-checks.sh
       - run: sh tests/native/voice_trial/run-browser-regression-checks.sh
+      - run: sh tests/native/voice_trial/run-ui-observation-checks.sh
       - run: sh tests/native/voice_trial/run-browser-port-checks.sh
       - run: sh tests/native/voice_trial/run-active-browser-checks.sh
       - run: sh tests/native/voice_trial/run-browser-binding-checks.sh
