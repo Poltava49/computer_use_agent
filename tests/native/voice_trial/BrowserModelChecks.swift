@@ -43,11 +43,19 @@ struct BrowserModelChecks {
         return await withCheckedContinuation { done in
             var finished = false
             var malformed = false
-            planner.startBrowserProvider(prompt, spawn: spawn, onMalformed: { malformed = true }) { data in
+            let receive: (Data?) -> Void = { data in
                 guard !finished else { return }
                 finished = true
                 done.resume(returning: Reply(data: data, malformed: malformed))
             }
+            #if COMPACT_MODEL
+            planner.startCompactBrowserProvider(prompt,
+                deadline: ProcessInfo.processInfo.systemUptime + timeout,
+                onMalformed: { malformed = true }, completion: receive)
+            #else
+            planner.startBrowserProvider(prompt, spawn: spawn, onMalformed: { malformed = true },
+                                         completion: receive)
+            #endif
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
                 guard !finished else { return }
                 finished = true
@@ -81,10 +89,15 @@ struct BrowserModelChecks {
 
     static func cases(_ args: [String]) -> [Case] {
         if !args.isEmpty {
-            guard args.count == 2, args[0] == "--holdout",
+            #if COMPACT_MODEL
+            let count = args[0] == "--fresh" ? 8 : 5
+            #else
+            let count = 5
+            #endif
+            guard args.count == 2, args[0] == "--holdout" || (count == 8 && args[0] == "--fresh"),
                   let data = try? Data(contentsOf: URL(fileURLWithPath: args[1])),
                   let items = try? JSONDecoder().decode([HeldOut].self, from: data),
-                  items.count == 5 else { exit(2) }
+                  items.count == count else { exit(2) }
             let cases = items.compactMap { $0.validated() }
             guard cases.count == items.count else { exit(2) }
             return cases
@@ -105,7 +118,7 @@ struct BrowserModelChecks {
     @MainActor static func run() async {
         var failed = false
         var args = Array(CommandLine.arguments.dropFirst())
-        #if RESIDENT_MODEL
+        #if RESIDENT_MODEL || COMPACT_MODEL
         guard args.first == "--fast-response" else { exit(2) }
         args.removeFirst()
         let started = ProcessInfo.processInfo.systemUptime
