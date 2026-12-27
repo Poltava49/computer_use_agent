@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import OSLog
 
 private enum TrialTarget {
@@ -228,6 +229,13 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @objc private func start() {
         guard canStart else { return }
+        if browserAction != nil && !AXIsProcessTrusted() {
+            log(.windowDenied)
+            status.stringValue = "Разрешите Саманте «Универсальный доступ» в настройках macOS, затем снова нажмите «Начать»."
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+            return
+        }
         clearFeedback()
         usesAuto = mode.indexOfSelectedItem == VoiceMode.automatic.rawValue
         usesPlanner = mode.indexOfSelectedItem != 0
