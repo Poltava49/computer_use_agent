@@ -1,6 +1,64 @@
 // Copyright 2026 Computer Use Agent contributors
 import Foundation
 
+enum UIRole: Sendable { case button, checkbox, text }
+enum UIElementState: Equatable, Sendable {
+    case expandable(Bool), checked(Bool), readOnly
+}
+enum UICapability: Hashable, Sendable { case expand, setChecked }
+enum UIBooleanProperty: Sendable { case expanded, checked }
+
+struct UIElement: Equatable, Sendable {
+    let ref: String
+    let name: String
+    let role: UIRole
+    let state: UIElementState
+
+    var capabilities: Set<UICapability> {
+        switch (role, state) {
+        case (.button, .expandable(false)): return [.expand]
+        case (.checkbox, .checked): return [.setChecked]
+        default: return []
+        }
+    }
+
+    init?(ref: String, name: String, role: UIRole, state: UIElementState) {
+        guard UUID(uuidString: ref) != nil, ref.utf8.count == 36,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              name.unicodeScalars.count <= 64,
+              !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        else { return nil }
+        switch (role, state) {
+        case (.button, .expandable), (.checkbox, .checked), (_, .readOnly): break
+        default: return nil
+        }
+        self.ref = ref
+        self.name = name
+        self.role = role
+        self.state = state
+    }
+}
+
+struct UIObservation: Equatable, Sendable {
+    let snapshotID: String
+    let elements: [UIElement]
+
+    init?(snapshotID: String, elements: [UIElement]) {
+        guard UUID(uuidString: snapshotID) != nil, snapshotID.utf8.count == 36,
+              (1...16).contains(elements.count),
+              Set(elements.compactMap { UUID(uuidString: $0.ref) }).count == elements.count,
+              !elements.contains(where: { UUID(uuidString: $0.ref) == UUID(uuidString: snapshotID) })
+        else { return nil }
+        self.snapshotID = snapshotID
+        self.elements = elements
+    }
+}
+
+protocol UIObservationPort: AnyObject, Sendable {
+    func observeUI(deadline: TimeInterval) -> UIObservation?
+    func clear()
+}
+
 struct BrowserHTTPSDocument: Equatable, Sendable {
     let origin: String
     private let address: Data
@@ -40,6 +98,11 @@ struct BrowserTarget: Sendable, Encodable, Equatable {
     let name: String
     let expanded: Bool
 
+    // The immutable browser constructor establishes all shared element invariants.
+    var ui: UIElement {
+        UIElement(ref: ref, name: name, role: .button, state: .expandable(expanded))!
+    }
+
     init?(ref: String, name: String, expanded: Bool) {
         guard UUID(uuidString: ref) != nil, ref.utf8.count == 36,
               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
@@ -55,6 +118,11 @@ struct BrowserTarget: Sendable, Encodable, Equatable {
 struct BrowserObservation: Sendable, Equatable {
     let snapshotID: String
     let targets: [BrowserTarget]
+
+    // Browser snapshots already enforce the shared snapshot invariants.
+    var ui: UIObservation {
+        UIObservation(snapshotID: snapshotID, elements: targets.map(\.ui))!
+    }
 
     init?(snapshotID: String, targets: [BrowserTarget]) {
         guard UUID(uuidString: snapshotID) != nil, snapshotID.utf8.count == 36,
