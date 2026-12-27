@@ -2,6 +2,7 @@
 """Decode bounded Codex JSONL without retaining private event content."""
 
 import json
+import math
 from typing import Final
 
 EVENTS: Final = frozenset(
@@ -52,7 +53,21 @@ def _constant(_: str) -> object:
 
 def strict_json(data: bytes | str) -> object:
     """Reject duplicate keys and nonfinite numbers at every nesting level."""
-    return json.loads(data, object_pairs_hook=_pairs, parse_constant=_constant)
+    result = json.loads(data, object_pairs_hook=_pairs, parse_constant=_constant)
+    pending: list[object] = [result]
+    while pending:
+        value = pending.pop()
+        if isinstance(value, str):
+            value.encode("utf-8")
+        elif isinstance(value, float) and not math.isfinite(value):
+            message = "Invalid JSON"
+            raise ValueError(message)
+        elif isinstance(value, dict):
+            pending.extend(value.keys())
+            pending.extend(value.values())
+        elif isinstance(value, list):
+            pending.extend(value)
+    return result
 
 
 class CodexEventDecoder:

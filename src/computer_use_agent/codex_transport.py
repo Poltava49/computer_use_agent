@@ -6,7 +6,8 @@ import math
 import os
 import selectors
 import signal
-import subprocess
+# Fixed trusted executable and argv; shell is never enabled.
+import subprocess  # nosec B404
 import tempfile
 import threading
 import time
