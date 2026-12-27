@@ -1,6 +1,10 @@
 import Foundation
 
 struct SpeechEnd {
+    static func measures(_ arguments: [String]) -> Bool {
+        arguments.contains("--fast-response") || arguments.contains("--browser-trial")
+    }
+
     private(set) var voiced: TimeInterval?
     private(set) var sampled: TimeInterval?
 

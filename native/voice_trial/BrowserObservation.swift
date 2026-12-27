@@ -1,0 +1,139 @@
+// Copyright 2026 Computer Use Agent contributors
+import Foundation
+
+struct BrowserTarget: Sendable, Encodable, Equatable {
+    let ref: String
+    let name: String
+    let expanded: Bool
+
+    init?(ref: String, name: String, expanded: Bool) {
+        guard UUID(uuidString: ref) != nil, ref.utf8.count == 36,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              name.unicodeScalars.count <= 64,
+              !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        else { return nil }
+        self.ref = ref
+        self.name = name
+        self.expanded = expanded
+    }
+}
+
+struct BrowserObservation: Sendable, Equatable {
+    let snapshotID: String
+    let targets: [BrowserTarget]
+
+    init?(snapshotID: String, targets: [BrowserTarget]) {
+        guard UUID(uuidString: snapshotID) != nil, snapshotID.utf8.count == 36,
+              (1...16).contains(targets.count),
+              Set(targets.compactMap { UUID(uuidString: $0.ref) }).count == targets.count,
+              !targets.contains(where: { UUID(uuidString: $0.ref) == UUID(uuidString: snapshotID) })
+        else { return nil }
+        self.snapshotID = snapshotID
+        self.targets = targets
+    }
+}
+
+enum BrowserValidation: Sendable { case ready, expanded, stale, denied, unavailable }
+enum BrowserPressAttempt: Sendable { case notSent, attempted(ack: Bool) }
+
+protocol BrowserPort: AnyObject, Sendable {
+    func observe(deadline: TimeInterval) -> BrowserObservation?
+    func validate(snapshotID: String, targetRef: String, deadline: TimeInterval) -> BrowserValidation
+    func press(snapshotID: String, targetRef: String, claim: @Sendable () -> Bool) -> BrowserPressAttempt
+    func clear()
+}
+
+// The source retains native identities. It must revalidate their context on every read.
+protocol BrowserSource: AnyObject, Sendable {
+    func read(deadline: TimeInterval) -> [BrowserTarget]?
+    func current(targetRef: String, deadline: TimeInterval) -> BrowserTarget?
+    func press(targetRef: String) -> Bool
+    func clear()
+}
+
+// The owner confines this object and its source to a single serial worker.
+final class BrowserObservationPort: BrowserPort, @unchecked Sendable {
+    private let source: BrowserSource
+    private let now: @Sendable () -> TimeInterval
+    private var snapshot: BrowserObservation?
+    private var expiry: TimeInterval = 0
+    private var attempted = false
+
+    init(source: BrowserSource,
+         now: @escaping @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
+        self.source = source
+        self.now = now
+    }
+
+    func observe(deadline: TimeInterval) -> BrowserObservation? {
+        clear()
+        guard deadline.isFinite, now() < deadline,
+              let targets = source.read(deadline: deadline), now() < deadline,
+              let result = BrowserObservation(snapshotID: UUID().uuidString, targets: targets)
+        else { source.clear(); return nil }
+        snapshot = result
+        expiry = deadline
+        return result
+    }
+
+    func validate(snapshotID: String, targetRef: String, deadline: TimeInterval) -> BrowserValidation {
+        guard deadline.isFinite, now() < min(deadline, expiry),
+              let snapshot, snapshot.snapshotID == snapshotID,
+              let original = snapshot.targets.first(where: { $0.ref == targetRef }),
+              let current = source.current(targetRef: targetRef, deadline: min(deadline, expiry)),
+              current.ref == original.ref, current.name == original.name,
+              now() < min(deadline, expiry) else { return .stale }
+        return current.expanded ? .expanded : .ready
+    }
+
+    func press(snapshotID: String, targetRef: String, claim: @Sendable () -> Bool) -> BrowserPressAttempt {
+        guard !attempted, let snapshot, snapshot.snapshotID == snapshotID,
+              let original = snapshot.targets.first(where: { $0.ref == targetRef }),
+              !original.expanded,
+              validate(snapshotID: snapshotID, targetRef: targetRef, deadline: expiry) == .ready,
+              now() < expiry, claim() else { return .notSent }
+        attempted = true
+        return .attempted(ack: source.press(targetRef: targetRef))
+    }
+
+    func clear() {
+        snapshot = nil
+        expiry = 0
+        attempted = false
+        source.clear()
+    }
+}
+
+struct BrowserTreeNode {
+    let role: String
+    let children: [Int]
+}
+
+enum BrowserTree {
+    static func webArea(in tree: [Int: BrowserTreeNode]) -> Int? {
+        let areas = tree.filter { $0.value.role == "AXWebArea" }.map(\.key)
+        return areas.count == 1 ? areas[0] : nil
+    }
+
+    static func walk(root: Int, read: (Int) -> BrowserTreeNode?) -> [Int: BrowserTreeNode]? {
+        var result = [Int: BrowserTreeNode]()
+        var pending = [(root, 0)]
+        while let (id, depth) = pending.popLast() {
+            guard depth <= 32, result.count < 512, result[id] == nil,
+                  let node = read(id), node.children.count <= 512,
+                  result.count + pending.count + node.children.count < 512 else { return nil }
+            result[id] = node
+            pending.append(contentsOf: node.children.map { ($0, depth + 1) })
+        }
+        return result
+    }
+}
+
+enum BrowserDocument {
+    static func matches(_ candidate: URL, allowed: URL) -> Bool {
+        candidate.isFileURL && allowed.isFileURL &&
+            candidate.host?.isEmpty != false && allowed.host?.isEmpty != false &&
+            candidate.standardizedFileURL.resolvingSymlinksInPath() ==
+                allowed.standardizedFileURL.resolvingSymlinksInPath()
+    }
+}

@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 import OSLog
 
 private enum TrialTarget {
@@ -18,6 +19,10 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         selector.action = #selector(updateConsent)
         return selector
     }()
+    private var browserTrial = BrowserTrial(Array(CommandLine.arguments.dropFirst()))
+    private var browserAction: BrowserAction?
+    private var browserProposal: (button: NSButton, token: UUID, generation: Int,
+                                  panel: BrowserPanel, timing: BrowserTiming)?
     private let windowAction = WindowAction()
     private var usesAuto = false
     private var usesWindow = false
@@ -135,6 +140,11 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        if let action = browserAction, action.busy {
+            stop()
+            action.stop { DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) } }
+            return .terminateLater
+        }
         if windowAction.busy {
             stop()
             guard windowAction.busy else { return .terminateNow }
@@ -159,11 +169,11 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func suspendWake(_ notification: Notification) {
-        if wake.enabled { stop() }
+        if wake.enabled || browserAction != nil { stop() }
     }
 
     @objc private func waitForWake() {
-        guard canStart, wake.begin(mode: mode.indexOfSelectedItem) else { return }
+        guard browserTrial == .off, canStart, wake.begin(mode: mode.indexOfSelectedItem) else { return }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         guard let button = item.button else {
             NSStatusBar.system.removeStatusItem(item)
@@ -179,11 +189,24 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func updateConsent() {
-        waitButton.isHidden = mode.indexOfSelectedItem <= 0
+        waitButton.isHidden = browserTrial != .off || mode.indexOfSelectedItem <= 0
         draft.scroll.isHidden = ![2, VoiceMode.automatic.rawValue].contains(mode.indexOfSelectedItem)
         example.stringValue = mode.indexOfSelectedItem == 2
             ? "«Саманта, перенеси встречу на пятницу»"
             : "«Саманта, открой Safari»"
+        if browserTrial != .off {
+            draft.scroll.isHidden = true
+            example.stringValue = "«Саманта, раскрой …»"
+            guard case .document(let url) = browserTrial, let port = SystemBrowserPort(allowedDocument: url) else {
+                browserTrial = .invalid
+                consent.stringValue = "Укажите --browser-document и абсолютный путь к локальному HTML."
+                startButton.isEnabled = false
+                return
+            }
+            browserAction = BrowserAction(port: port)
+            consent.stringValue = "Нажмите «Начать», переключитесь в Safari и произнесите команду. Имена кнопок получит локальная модель. Проверьте предложение перед нажатием.\n" + url.path
+            return
+        }
         switch mode.indexOfSelectedItem {
         case VoiceMode.automatic.rawValue:
             consent.stringValue = "Попросите открыть или свернуть Safari или Калькулятор, либо изменить черновик ниже. Локальная модель получит текст черновика только для правки. Подтвердите действие."
@@ -200,11 +223,19 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     private var canStart: Bool {
-        launch.deadline == nil && !launch.locked && !draftLocked && !windowAction.busy && !planner.busy && !speech.retryBusy && classifier == nil
+        browserTrial != .invalid && browserAction?.busy != true && browserAction?.locked != true &&
+            launch.deadline == nil && !launch.locked && !draftLocked && !windowAction.busy && !planner.busy && !speech.retryBusy && classifier == nil
     }
 
     @objc private func start() {
         guard canStart else { return }
+        if browserAction != nil && !AXIsProcessTrusted() {
+            log(.windowDenied)
+            status.stringValue = "Разрешите Саманте «Универсальный доступ» в настройках macOS, затем снова нажмите «Начать»."
+            let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+            _ = AXIsProcessTrustedWithOptions(options)
+            return
+        }
         clearFeedback()
         usesAuto = mode.indexOfSelectedItem == VoiceMode.automatic.rawValue
         usesPlanner = mode.indexOfSelectedItem != 0
@@ -309,10 +340,17 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     private func finish(_ message: String, requestCompleted: Bool = false,
                         outcome: WakeSession.Outcome = .stop) {
-        let uncertain = windowAction.stop { [weak self] in
+        browserProposal?.panel.orderOut(nil)
+        browserProposal = nil
+        let browserUncertain = browserAction?.stop { [weak self] in
+            guard let self else { return }
+            self.startButton.isEnabled = self.canStart
+        } == true
+        let windowUncertain = windowAction.stop { [weak self] in
             guard let self else { return }
             self.startButton.isEnabled = self.canStart
         }
+        let uncertain = browserUncertain || windowUncertain
         if uncertain { draftLocked = true }
         clearWindowProposal()
         launch.end(systemAcknowledged: requestCompleted)
@@ -343,7 +381,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         } else {
             if let listeningItem { NSStatusBar.system.removeStatusItem(listeningItem) }
             listeningItem = nil
-            waitButton.isHidden = mode.indexOfSelectedItem <= 0 || !mode.isEnabled
+            waitButton.isHidden = browserTrial != .off || mode.indexOfSelectedItem <= 0 || !mode.isEnabled
         }
     }
 
@@ -362,8 +400,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             return
         }
         guard let resources = Bundle.main.resourceURL,
-              let pythonPath = try? String(contentsOf: resources.appendingPathComponent("python-path"), encoding: .utf8),
-              pythonPath.hasPrefix("/"),
+              let python = TrialPython(resources: resources),
               let data = try? JSONSerialization.data(withJSONObject: ["text": text, "final": final]),
               data.count <= 4096 else {
             log(.classifierSetupFailed)
@@ -376,6 +413,10 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             case .success(let command): request = command
             case .failure(let reason):
                 rejectRequest(text, reason: reason)
+                return
+            }
+            if browserAction != nil {
+                planBrowser(request, generation: expected)
                 return
             }
             if usesAuto {
@@ -401,8 +442,8 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let process = Process()
         let input = Pipe()
         let output = Pipe()
-        process.executableURL = URL(fileURLWithPath: pythonPath)
-        process.arguments = ["-I", "-B", resources.appendingPathComponent("classify.py").path]
+        process.executableURL = python.executable
+        process.arguments = python.arguments
         process.standardInput = input
         process.standardOutput = output
         process.standardError = FileHandle.nullDevice
@@ -487,6 +528,41 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             log(.classifierInvalidOutput)
             finish("Проверка команды завершилась ошибкой.")
         }
+    }
+
+    private func planBrowser(_ request: String, generation: Int) {
+        guard let browserAction, let deadline = launch.deadline else { return }
+        status.stringValue = "Проверяю кнопки Safari…"
+        browserAction.begin(request, deadline: deadline, select: planner.startBrowser) { [weak self] result in
+            guard let self, self.active(generation) else { return }
+            switch result {
+            case .proposed(let token, let name):
+                let confirm = NSButton(title: "Раскрыть", target: self, action: #selector(self.confirmBrowser))
+                let cancel = NSButton(title: "Отмена", target: self, action: #selector(self.stop))
+                let panel = BrowserPanel(name: name, confirm: confirm, cancel: cancel)
+                panel.orderFrontRegardless()
+                let timing = BrowserTiming(offeredAt: ProcessInfo.processInfo.systemUptime)
+                self.browserProposal = (confirm, token, generation, panel, timing)
+                self.log(.proposed)
+                self.status.stringValue = "Подтвердите раскрытие в панели над Safari."
+            case .verified: self.finish("Кнопка раскрыта.")
+            case .clarify: self.finish("Уточните, какую кнопку раскрыть.")
+            case .rejected: self.finish("Не удалось выбрать или проверить кнопку в активной вкладке Safari.")
+            case .unknown: self.finish("Результат неизвестен. Проверьте Safari и перезапустите Саманту.")
+            }
+        }
+    }
+
+    @objc private func confirmBrowser(_ sender: NSButton) {
+        guard let proposal = browserProposal, sender === proposal.button,
+              active(proposal.generation) else { return }
+        browserProposal = nil
+        proposal.panel.orderOut(nil)
+        if let ms = proposal.timing.humanMilliseconds(at: ProcessInfo.processInfo.systemUptime) {
+            let logger = Logger(subsystem: "org.computer-use-agent.samantha-voice-trial", category: "trial")
+            logger.notice("event=proposal_to_confirm ms=\(ms, privacy: .public)")
+        }
+        browserAction?.confirm(proposal.token)
     }
 
     private func planAuto(_ request: String, generation: Int) {

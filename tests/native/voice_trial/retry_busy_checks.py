@@ -21,6 +21,10 @@ struct Gate {
     struct Planner { let busy = false }
     struct Speech { let retryBusy: Bool }
     let windowAction = Planner()
+    enum Mode { case off, invalid }
+    struct Browser { let busy: Bool, locked: Bool }
+    let browserTrial = Mode.off
+    let browserAction: Browser? = nil
     let planner = Planner()
     let speech: Speech
     let classifier: Process? = nil
