@@ -162,11 +162,22 @@ struct BrowserPressChecks {
         let source = FakeSource(.ok)
         let now: @Sendable () -> TimeInterval = { 1 }
         let action = BrowserAction(port: BrowserObservationPort(source: source, now: now), now: now)
+        var previous: ((BrowserPrompt.Choice) -> Void)?
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             action.begin("просьба", deadline: 31, select: { _, choose in
+                previous = choose
                 precondition(!action.stop { done.resume() })
                 choose(.press(source.ref))
             }) { _ in fatalError("proposal after cancellation") }
+        }
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            action.begin("другое поручение", deadline: 31, select: { _, choose in
+                previous!(.press(source.ref))
+                choose(.clarify)
+            }) { result in
+                guard case .clarify = result else { fatalError("stale callback") }
+                done.resume()
+            }
         }
         precondition(!action.busy && !action.locked && source.presses == 0)
     }
@@ -175,6 +186,8 @@ struct BrowserPressChecks {
         alarm(20)
         input()
         promptStructure()
+        BrowserProviderChecks.mapping()
+        await BrowserProviderChecks.process()
         await cancelledSelection()
         for mode: FakeSource.Mode in [.ok, .stale, .lost, .unchanged, .noACK, .cancelled, .expired, .afterSend] {
             await check(mode)

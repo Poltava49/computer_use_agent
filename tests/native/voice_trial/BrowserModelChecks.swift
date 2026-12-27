@@ -9,16 +9,12 @@ struct BrowserModelChecks {
         RunLoop.main.run()
     }
 
-    // Inspect the raw result to distinguish an actual refusal from a process failure.
+    // Inspect the canonical result to distinguish an actual refusal from a process failure.
     @MainActor static func evaluate(_ prompt: BrowserPrompt) async -> Data? {
         let planner = TrialPlanner(measure: { _, _ in })
         return await withCheckedContinuation { done in
             var finished = false
-            planner.run(prompt.prompt, limit: 256, spawn: { process, text, output in
-                try TrialPlanner.launchConfigured(process, prompt: text, output: output,
-                                                  grammar: prompt.grammar, tokens: 160,
-                                                  context: 16384, stopAtMarker: true, backend: .metal)
-            }) { data in
+            planner.startBrowserProvider(prompt) { data in
                 guard !finished else { return }
                 finished = true
                 done.resume(returning: data)
@@ -31,8 +27,37 @@ struct BrowserModelChecks {
         }
     }
 
-    @MainActor static func run() async {
-        let cases: [([String], String, Int?)] = [
+    typealias Case = ([String], String, Int?)
+
+    private struct HeldOut: Decodable {
+        let names: [String]
+        let request: String
+        let expected: String
+        let target_index: Int?
+
+        func validated() -> Case? {
+            guard (1...16).contains(names.count), !request.isEmpty,
+                  request.unicodeScalars.count <= 256 else { return nil }
+            switch (expected, target_index) {
+            case ("press", let index?) where names.indices.contains(index): return (names, request, index)
+            case ("unsupported", nil): return (names, request, nil)
+            case ("clarify", nil): return (names, request, -1)
+            default: return nil
+            }
+        }
+    }
+
+    static func cases() -> [Case] {
+        if CommandLine.arguments.count > 1 {
+            guard CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--holdout",
+                  let data = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[2])),
+                  let items = try? JSONDecoder().decode([HeldOut].self, from: data),
+                  items.count == 5 else { exit(2) }
+            let cases = items.compactMap { $0.validated() }
+            guard cases.count == items.count else { exit(2) }
+            return cases
+        }
+        return [
             (["Полярный свет", "Синий камень"], "Раскрой Полярный свет", 0),
             (["Синий камень", "Полярный свет"], "Раскрой Полярный свет", 1),
             (["Белое озеро", "Речной порт"], "Покажи мне раздел Речной порт", 1),
@@ -43,11 +68,15 @@ struct BrowserModelChecks {
             (["Мост", "Старый город"], "Не надо открывать Мост", nil),
             (["Облака", "Клевер"], "Можешь развернуть раздел Облака?", 0),
         ]
+    }
+
+    @MainActor static func run() async {
         var failed = false
-        for (names, request, index) in cases {
-            let targets = names.map { BrowserTarget(ref: UUID().uuidString, name: $0, expanded: false)! }
-            let observation = BrowserObservation(snapshotID: UUID().uuidString, targets: targets)!
-            let input = BrowserPrompt(request, observation)!
+        for (names, request, index) in cases() {
+            let targets = names.compactMap { BrowserTarget(ref: UUID().uuidString, name: $0, expanded: false) }
+            guard targets.count == names.count,
+                  let observation = BrowserObservation(snapshotID: UUID().uuidString, targets: targets),
+                  let input = BrowserPrompt(request, observation) else { exit(2) }
             let start = ProcessInfo.processInfo.systemUptime
             let data = await evaluate(input)
             let elapsed = ProcessInfo.processInfo.systemUptime - start

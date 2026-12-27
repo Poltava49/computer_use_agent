@@ -1,6 +1,11 @@
 #!/bin/sh
 set -eu
-[ "$#" = 1 ] && [ "$1" = --model ] || exit 2
+[ "${1:-}" = --model ] || exit 2
+shift
+if [ "$#" -ne 0 ]; then
+    [ "$#" -eq 2 ] && [ "$1" = --holdout ] && [ -f "$2" ] || exit 2
+    case "$2" in /*) ;; *) set -- --holdout "$PWD/$2" ;; esac
+fi
 cd "$(dirname "$0")/../../.."
 mkdir -p build/swift-cache
 cache=$(cd -P build/swift-cache && pwd -P)
@@ -11,4 +16,4 @@ swiftc -warnings-as-errors -module-cache-path "$cache" \
     "$src/BrowserObservation.swift" "$src/BrowserPlanner.swift" "$src/TrialPlanner.swift" \
     "$src/TrialPlan.swift" "$src/DraftPlan.swift" tests/native/voice_trial/BrowserModelChecks.swift \
     -o "$tmp/checks"
-"$tmp/checks"
+"$tmp/checks" "$@"
