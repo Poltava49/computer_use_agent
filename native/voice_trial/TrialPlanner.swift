@@ -3,6 +3,20 @@ import Foundation
 import Darwin
 import OSLog
 
+struct BrowserProviderInput: Sendable {
+    let prompt: String
+    let grammar: String
+    let deadline: TimeInterval
+}
+
+@MainActor
+protocol BrowserPlanningPort: AnyObject {
+    var busy: Bool { get }
+    func start(_ input: BrowserProviderInput,
+               completion: @escaping @MainActor (Data?) -> Void)
+    func stop(onIdle: @escaping @MainActor () -> Void)
+}
+
 /// Launch and cancellation are serialized separately from blocking pipe reads.
 @MainActor
 final class TrialPlanner {
@@ -17,13 +31,34 @@ final class TrialPlanner {
     private let measure: Measure
     private let spawn: Spawn
     private let draftSpawn: Spawn
+    let browserProvider: (any BrowserPlanningPort)?
+    private let browserNow: () -> TimeInterval
+
+    private final class BrowserOperation {
+        let id = UUID()
+        let port: any BrowserPlanningPort
+        let deadline: TimeInterval
+        var completion: (@MainActor (Data?) -> Void)?
+        var stopping = false
+        var waiters: [@MainActor () -> Void] = []
+        init(_ port: any BrowserPlanningPort, deadline: TimeInterval,
+             completion: @escaping @MainActor (Data?) -> Void) {
+            self.port = port
+            self.deadline = deadline
+            self.completion = completion
+        }
+    }
+    private var activeBrowser: BrowserOperation?
 
     init(backend: Backend = .metal, spawn: Spawn? = nil, draftSpawn: Spawn? = nil,
-         measure: Measure? = nil) {
+         measure: Measure? = nil, browserProvider: (any BrowserPlanningPort)? = nil,
+         browserNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }) {
         self.spawn = spawn ?? { try TrialPlanner.launch($0, text: $1, output: $2) }
         self.draftSpawn = draftSpawn ?? {
             try TrialPlanner.launchDraft($0, prompt: $1, output: $2, backend: backend)
         }
+        self.browserProvider = browserProvider
+        self.browserNow = browserNow
         let logger = Logger(subsystem: "org.computer-use-agent.samantha-voice-trial", category: "trial")
         self.measure = measure ?? { phase, milliseconds in
             logger.notice("event=planner_\(phase.rawValue, privacy: .public) ms=\(milliseconds, privacy: .public)")
@@ -32,10 +67,50 @@ final class TrialPlanner {
 
     #if FAST_RESPONSE
     let fast = FastResponse.shared
-    var busy: Bool { running != nil || fast.busy }
+    private final class FastAutoOperation {
+        let id = UUID()
+        var stopping = false
+        var waiters: [@MainActor () -> Void] = []
+    }
+    private var ownFastAuto: FastAutoOperation?
+    var busy: Bool { processBusy || activeBrowser != nil || ownFastAuto != nil || fast.busy }
+
+    func startFastAuto(_ request: String, completion: @escaping (String?) -> Void) {
+        guard !busy else { completion(nil); return }
+        let operation = FastAutoOperation()
+        ownFastAuto = operation
+        let id = operation.id
+        fast.start(request) { [weak self] result in
+            guard let self, let active = self.ownFastAuto,
+                  active.id == id, !active.stopping else { return }
+            self.ownFastAuto = nil
+            completion(result)
+        }
+    }
     #else
-    var busy: Bool { running != nil }
+    var busy: Bool { processBusy || activeBrowser != nil }
     #endif
+
+    var processBusy: Bool { running != nil }
+
+    func runBrowser(_ input: BrowserProviderInput, port: any BrowserPlanningPort,
+                    completion: @escaping @MainActor (Data?) -> Void) {
+        let now = browserNow()
+        guard !busy, !port.busy, input.deadline.isFinite, now.isFinite,
+              now < input.deadline else { completion(nil); return }
+        let operation = BrowserOperation(port, deadline: input.deadline, completion: completion)
+        activeBrowser = operation
+        let id = operation.id
+        port.start(input) { [weak self] result in
+            guard let self, let active = self.activeBrowser,
+                  active.id == id, !active.stopping else { return }
+            let completion = active.completion
+            active.completion = nil
+            self.activeBrowser = nil
+            let delivered = self.browserNow()
+            completion?(delivered.isFinite && delivered < active.deadline ? result : nil)
+        }
+    }
 
     func start(_ text: String, completion: @escaping (TrialPlan?) -> Void) {
         guard !busy, !text.isEmpty, text.unicodeScalars.count <= 256 else {
@@ -118,9 +193,39 @@ final class TrialPlanner {
     }
 
     func stop(onExit: (() -> Void)? = nil) {
+        if let operation = activeBrowser {
+            if let onExit { operation.waiters.append(onExit) }
+            guard !operation.stopping else { return }
+            operation.stopping = true
+            operation.completion = nil
+            let id = operation.id
+            operation.port.stop { [weak self] in
+                guard let self, let active = self.activeBrowser,
+                      active.id == id, active.stopping else { return }
+                self.activeBrowser = nil
+                active.waiters.forEach { $0() }
+            }
+            return
+        }
         #if FAST_RESPONSE
-        if fast.busy { fast.stop(onExit); return }
+        if let operation = ownFastAuto {
+            if let onExit { operation.waiters.append(onExit) }
+            guard !operation.stopping else { return }
+            operation.stopping = true
+            let id = operation.id
+            fast.stop { [weak self] in
+                guard let self, let active = self.ownFastAuto,
+                      active.id == id, active.stopping else { return }
+                self.ownFastAuto = nil
+                active.waiters.forEach { $0() }
+            }
+            return
+        }
         #endif
+        stopProcess(onExit: onExit)
+    }
+
+    func stopProcess(onExit: (() -> Void)? = nil) {
         guard let process = running else {
             onExit?()
             return

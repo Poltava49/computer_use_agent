@@ -128,30 +128,77 @@ extension TrialPlanner {
                               spawn: Spawn? = nil,
                               onMalformed: @escaping () -> Void = {},
                               completion: @escaping (Data?) -> Void) {
-        guard !busy, deadline.isFinite, ProcessInfo.processInfo.systemUptime < deadline else {
+        guard browserProvider == nil || spawn == nil else {
             completion(nil)
             return
         }
-        if CommandLine.arguments.contains("--fast-response") {
-            #if FAST_RESPONSE
-            fast.startBrowser(input.prompt, grammar: input.providerGrammar, deadline: deadline) { raw in
-                let json = input.providerCanonical(raw)
-                if raw != nil && json == nil { onMalformed() }
-                completion(json)
-            }
-            #else
+        guard let port = browserProvider ?? defaultBrowserPort(spawn: spawn) else {
             completion(nil)
-            #endif
             return
         }
-        let launch: Spawn = spawn ?? { process, text, output in
-            try Self.launchConfigured(process, prompt: text, output: output, grammar: input.providerGrammar,
-                                      tokens: 1, context: 16384, stopAtMarker: false, backend: .metal)
-        }
-        run(input.prompt, limit: 256, spawn: launch) { raw in
+        let request = BrowserProviderInput(prompt: input.prompt,
+                                           grammar: input.providerGrammar, deadline: deadline)
+        runBrowser(request, port: port) { raw in
             let json = input.providerCanonical(raw)
             if raw != nil && json == nil { onMalformed() }
             completion(json)
         }
     }
+
+    private func defaultBrowserPort(spawn: Spawn?) -> (any BrowserPlanningPort)? {
+        if CommandLine.arguments.contains("--fast-response") {
+            #if FAST_RESPONSE
+            guard fast.state == .ready else { return nil }
+            return ResidentBrowserPlanningPort(fast)
+            #else
+            return nil
+            #endif
+        }
+        return CLIBrowserPlanningPort(self, spawn: spawn)
+    }
 }
+
+@MainActor
+private final class CLIBrowserPlanningPort: BrowserPlanningPort {
+    private weak var planner: TrialPlanner?
+    private let spawn: TrialPlanner.Spawn?
+    var busy: Bool { planner?.processBusy ?? false }
+
+    init(_ planner: TrialPlanner, spawn: TrialPlanner.Spawn?) {
+        self.planner = planner
+        self.spawn = spawn
+    }
+
+    func start(_ input: BrowserProviderInput,
+               completion: @escaping @MainActor (Data?) -> Void) {
+        guard let planner, !busy else { completion(nil); return }
+        let launch: TrialPlanner.Spawn = spawn ?? { process, text, output in
+            try TrialPlanner.launchConfigured(process, prompt: text, output: output,
+                                              grammar: input.grammar, tokens: 1,
+                                              context: 16384, stopAtMarker: false, backend: .metal)
+        }
+        planner.run(input.prompt, limit: 256, spawn: launch, completion: completion)
+    }
+
+    func stop(onIdle: @escaping @MainActor () -> Void) {
+        guard let planner else { onIdle(); return }
+        planner.stopProcess(onExit: onIdle)
+    }
+}
+
+#if FAST_RESPONSE
+@MainActor
+private final class ResidentBrowserPlanningPort: BrowserPlanningPort {
+    private let fast: FastResponse
+    var busy: Bool { fast.busy }
+    init(_ fast: FastResponse) { self.fast = fast }
+
+    func start(_ input: BrowserProviderInput,
+               completion: @escaping @MainActor (Data?) -> Void) {
+        fast.startBrowser(input.prompt, grammar: input.grammar,
+                          deadline: input.deadline, completion: completion)
+    }
+
+    func stop(onIdle: @escaping @MainActor () -> Void) { fast.stop(onIdle) }
+}
+#endif
