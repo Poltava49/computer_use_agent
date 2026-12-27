@@ -106,6 +106,8 @@ private final class Store: UIActionPort, @unchecked Sendable {
             case .setBoolean(let key, let value):
                 precondition(key == property && value == desired)
                 newState = key == .expanded ? .expandable(value) : .checked(value)
+            case .system:
+                preconditionFailure("Unexpected system action in legacy fixture")
             }
             precondition(item.state != newState)
             item = UIElement(ref: item.ref, name: item.name, role: item.role, state: newState)!
