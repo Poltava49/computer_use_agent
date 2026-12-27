@@ -9,6 +9,8 @@ func fast_load(_ path: String) -> Bool {
     return true
 }
 
+func fast_browser(_ prompt: String, _ grammar: String) -> Int32 { fatalError("unexpected browser prediction") }
+
 func fast_label(_ json: String) -> Int32 {
     precondition(CommandLine.arguments.contains("--fast-response"))
     precondition(!json.contains("<") && !json.contains(">"))
@@ -38,6 +40,8 @@ struct FastAutoChecks {
             return
         }
         precondition(FastResponse.enabled)
+        while FastResponse.shared.state == .loading { await Task.yield() }
+        precondition(FastResponse.shared.state == .ready)
         let cases: [(Int32, AutoPlan?)] = [
             (0, .unsupported), (1, .openSafari), (2, .openCalculator),
             (3, .minimizeSafari), (4, .minimizeCalculator), (5, .editDraft),

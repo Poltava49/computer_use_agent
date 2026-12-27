@@ -3,6 +3,8 @@ import Darwin
 
 #if !REAL_GEMMA
 func fast_load(_ path: String) -> Bool { fatalError("unexpected warmup") }
+func fast_browser(_ prompt: String, _ grammar: String) -> Int32 { fatalError("unexpected browser prediction") }
+
 func fast_label(_ json: String) -> Int32 { fatalError("unmocked prediction") }
 #endif
 
@@ -40,11 +42,11 @@ struct FastChecks {
 
         let gate = DispatchSemaphore(value: 0)
         let entered = DispatchSemaphore(value: 0)
-        let blocked = FastResponse { _ in
+        let blocked = FastResponse(predict: { _ in
             entered.signal()
             gate.wait()
             return -1
-        }
+        })
         blocked.start("первый") { _ in fatalError("late result") }
         await withCheckedContinuation { done in DispatchQueue.global().async { entered.wait(); done.resume() } }
         precondition(blocked.busy)
@@ -56,11 +58,11 @@ struct FastChecks {
             gate.signal()
         }
         precondition(!blocked.busy)
-        let fake = FastResponse { json in
+        let fake = FastResponse(predict: { json in
             let value = try! JSONDecoder().decode(String.self, from: Data(json.utf8))
             precondition(!value.isEmpty && value.unicodeScalars.count <= 256)
             return value == "строка\n\"" ? 7 : 4
-        }
+        })
         for (input, expected) in [("", nil), (String(repeating: "я", count: 257), nil),
                                   ("строка\n\"", nil), (String(repeating: "я", count: 256), "minimize_calculator")] {
             let result = await label(fake, input)
