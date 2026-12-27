@@ -160,6 +160,13 @@ final class CodexComputerPlanningPort: ComputerPlanningPort {
             return
         }
         if operation.stopping {
+            // A reaped helper may still report failed cleanup of its Codex group.
+            let reply = output.reply.map { decode($0, input: operation.input) }
+            if output.failure == .cleanupUnknown || reply == .failure(.cleanupUnknown) {
+                quarantined = true
+                operation.settlers.forEach { $0(.cleanupUnknown) }
+                return
+            }
             operation.waiters.forEach { $0() }
             operation.settlers.forEach { $0(.idle) }
             return
