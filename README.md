@@ -413,13 +413,15 @@ Bootstrap проверяет собственный PID и наблюдает cl
 
 ## Свободная речь в ручной пробе
 
+До сборки выберите identity по [инструкции подписи](native/voice_trial/SIGNING.md).
+Сборка не выбирает временную подпись автоматически.
+
 На Mac с установленными llama.cpp и локальной моделью Gemma 4 E2B
 соберите пробу из корня проекта.
 
 ```sh
 uv sync --locked
-sh native/voice_trial/build.sh
-open "build/Samantha Voice Trial.app"
+sh native/voice_trial/build.sh && open "build/Samantha Voice Trial.app"
 ```
 
 Включите «Свободная речь», нажмите «Начать», дождитесь приглашения

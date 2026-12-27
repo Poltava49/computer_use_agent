@@ -1,5 +1,8 @@
 # Голосовая проба Саманты
 
+Перед сборкой выберите постоянную identity по [инструкции подписи](SIGNING.md).
+Сборка без режима подписи останавливается. Явный ad hoc оставлен для тестов.
+
 ## Проба кнопки в браузере
 
 Сначала соберите приложение. Затем подготовьте локальную страницу
@@ -8,13 +11,14 @@
 Вместо пути ниже укажите абсолютный путь к созданному HTML.
 
 ```sh
-sh native/voice_trial/build.sh
+app=$(sh native/voice_trial/build.sh) && test -n "$app"
 ```
 
-После генерации страницы выполните следующую команду.
+Если сборка завершилась ошибкой, остановитесь. После успешной сборки
+и генерации страницы выполните следующую команду.
 
 ```sh
-open "build/Samantha Voice Trial.app" --args --browser-trial \
+test -n "${app-}" && open "$app" --args --browser-trial \
   --browser-document "/absolute/path/page.html"
 ```
 
@@ -35,8 +39,7 @@ open "build/Samantha Voice Trial.app" --args --browser-trial \
 
 ```sh
 uv sync --locked
-sh native/voice_trial/build.sh
-open "build/Samantha Voice Trial.app"
+sh native/voice_trial/build.sh && open "build/Samantha Voice Trial.app"
 ```
 
 По умолчанию локальная модель выбирает действие по поручению. Нужны
@@ -55,8 +58,8 @@ Gemma и llama-completion. Для прежнего ручного выбора �
 в `/opt/homebrew/opt`. Завершите предыдущий экземпляр перед запуском.
 
 ```sh
-FAST_RESPONSE=1 sh native/voice_trial/build.sh
-open "build/Samantha Voice Trial.app" --args --fast-response
+FAST_RESPONSE=1 sh native/voice_trial/build.sh && \
+  open "build/Samantha Voice Trial.app" --args --fast-response
 ```
 
 При запуске модель прогревается локально. После просьбы приложение
@@ -144,7 +147,8 @@ build/draft-model-checks
 Для запуска сразу в режиме «Свернуть окно» выполните из корня сборки
 
 ```sh
-open -n "build/Samantha Voice Trial.app" --args --window-trial
+sh native/voice_trial/build.sh && \
+  open -n "build/Samantha Voice Trial.app" --args --window-trial
 ```
 
 Нажмите «Начать». Произнесите «Саманта, сверни калькулятор».
