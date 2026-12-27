@@ -19,10 +19,10 @@ final class ComputerUseCoordinator {
         indicator(TrialPlan.request(text) != nil)
     }
 
-    func final(_ text: String) {
+    func final(_ text: String, deadline: TimeInterval? = nil) {
         indicator(false)
         guard case .success(let request) = TrialPlan.entry(text),
-              let task = ComputerTaskRequest(request: request) else { rejected(); return }
+              let task = ComputerTaskRequest(request: request, deadline: deadline) else { rejected(); return }
         controller.start(task, completion: completed)
     }
 

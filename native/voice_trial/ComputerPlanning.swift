@@ -4,13 +4,17 @@ import Foundation
 struct ComputerTaskRequest: Sendable {
     let taskID: String
     let request: String
+    let deadline: TimeInterval?
 
-    init?(taskID: String = UUID().uuidString.lowercased(), request: String) {
+    init?(taskID: String = UUID().uuidString.lowercased(), request: String,
+          deadline: TimeInterval? = nil) {
         guard SystemUIValidation.identifier(taskID),
               !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              request.unicodeScalars.count <= 256, request.utf8.count <= 4096 else { return nil }
+              request.unicodeScalars.count <= 256, request.utf8.count <= 4096,
+              deadline.map({ $0.isFinite }) ?? true else { return nil }
         self.taskID = taskID
         self.request = request
+        self.deadline = deadline
     }
 }
 
@@ -25,6 +29,15 @@ protocol ComputerPlanningPort: AnyObject {
     func start(_ input: ComputerPlannerInput,
                completion: @escaping @MainActor (Result<Data, ComputerPlannerFailure>) -> Void)
     func stop(onIdle: @escaping @MainActor () -> Void)
+    func settle(completion: @escaping @MainActor (ComputerPlannerDrain) -> Void)
+}
+
+enum ComputerPlannerDrain: Sendable { case idle, cleanupUnknown }
+
+extension ComputerPlanningPort {
+    func settle(completion: @escaping @MainActor (ComputerPlannerDrain) -> Void) {
+        stop { completion(.idle) }
+    }
 }
 
 struct ComputerPlannerRendered: Sendable {

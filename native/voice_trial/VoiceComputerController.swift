@@ -81,7 +81,8 @@ final class VoiceComputerController {
         var resumeConfirmation: (@MainActor (UUID?) -> Void)?
         init(_ request: ComputerTaskRequest, at now: TimeInterval,
              completion: @escaping @MainActor (ComputerTaskResult) -> Void) {
-            self.request = request; started = now; last = now; wallDeadline = now + 60
+            self.request = request; started = now; last = now
+            wallDeadline = min(now + 60, request.deadline ?? now + 60)
             self.completion = completion
         }
     }
@@ -92,8 +93,9 @@ final class VoiceComputerController {
     private let now: () -> TimeInterval
     private let scheduler: any ComputerDeadlineScheduling
     private var active: Operation?
+    private var quarantined = false
     private(set) var state = State.idle
-    var busy: Bool { active != nil }
+    var busy: Bool { active != nil || quarantined }
 
     init(port: any SystemUIExecutionPort, planner: any ComputerPlanningPort,
          confirmation: any ComputerConfirmationPort,
@@ -107,6 +109,10 @@ final class VoiceComputerController {
 
     func start(_ request: ComputerTaskRequest,
                completion: @escaping @MainActor (ComputerTaskResult) -> Void) {
+        guard !quarantined else {
+            completion(result(request.taskID, status: .unknown, effect: .unknown, reason: .cleanupUnknown))
+            return
+        }
         guard active == nil else {
             completion(result(request.taskID, status: .busy, effect: .none, reason: .busy))
             return
@@ -114,6 +120,10 @@ final class VoiceComputerController {
         let instant = now()
         guard instant.isFinite else {
             completion(result(request.taskID, status: .failed, effect: .none, reason: .invalidClock))
+            return
+        }
+        guard request.deadline.map({ instant < $0 }) ?? true else {
+            completion(result(request.taskID, status: .limit, effect: .none, reason: .deadline))
             return
         }
         guard authorized() else {
@@ -343,20 +353,35 @@ final class VoiceComputerController {
         operation.resumePlanner?(.failure(.cancelled)); operation.resumeConfirmation?(nil)
         operation.task?.cancel()
         var drained = Set<Int>()
-        let done: @MainActor (Int) -> Void = { [weak self] part in
+        let publish: @MainActor (Bool) -> Void = { [weak self] cleanupKnown in
             guard let self, self.active === operation else { return }
-            guard drained.insert(part).inserted, drained.count == 2 else { return }
+            operation.timer?.cancel(); operation.timer = nil
+            if !cleanupKnown {
+                self.quarantined = true
+                operation.effect = .unknown
+            }
             if self.port.locked { operation.effect = .unknown }
             let finalStatus: ComputerTaskStatus = operation.effect == .unknown ? .unknown : status
             let result = ComputerTaskResult(taskID: operation.request.taskID, status: finalStatus,
                 effect: operation.effect, actionCount: operation.actions,
                 planCount: operation.plans, observationCount: operation.observations,
                 elapsedMs: Int(min(60000, max(0, operation.last - operation.started) * 1000)),
-                reason: reason, clarificationQuestion: question)
+                reason: cleanupKnown ? reason : .cleanupUnknown, clarificationQuestion: question)
             self.active = nil
             operation.completion(result)
         }
-        planner.stop { done(0) }
+        let done: @MainActor (Int) -> Void = { part in
+            guard drained.insert(part).inserted, drained.count == 2 else { return }
+            publish(true)
+        }
+        // A missing callback cannot leave the user waiting forever or prove cleanup.
+        operation.timer = scheduler.schedule(at: operation.last + 2) { publish(false) }
+        planner.settle { outcome in
+            switch outcome {
+            case .idle: done(0)
+            case .cleanupUnknown: publish(false)
+            }
+        }
         Task { await port.revoke(); await operation.task?.value; done(1) }
     }
 

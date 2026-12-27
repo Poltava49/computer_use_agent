@@ -73,6 +73,7 @@ final class CodexComputerPlanningPort: ComputerPlanningPort {
         let cancellation = CodexComputerCancellation()
         var completion: (@MainActor (Result<Data, ComputerPlannerFailure>) -> Void)?
         var waiters: [@MainActor () -> Void] = []
+        var settlers: [@MainActor (ComputerPlannerDrain) -> Void] = []
         var stopping = false
         init(_ input: ComputerPlannerInput, started: TimeInterval,
              completion: @escaping @MainActor (Result<Data, ComputerPlannerFailure>) -> Void) {
@@ -138,16 +139,29 @@ final class CodexComputerPlanningPort: ComputerPlanningPort {
         operation.cancellation.cancel()
     }
 
+    func settle(completion: @escaping @MainActor (ComputerPlannerDrain) -> Void) {
+        guard let operation = active else {
+            completion(quarantined ? .cleanupUnknown : .idle)
+            return
+        }
+        operation.stopping = true
+        operation.completion = nil
+        operation.settlers.append(completion)
+        operation.cancellation.cancel()
+    }
+
     private func finish(_ id: UUID, _ output: CodexComputerOutput) {
         guard let operation = active, operation.id == id else { return }
         active = nil
         if !output.cleanupKnown {
             quarantined = true; retainedHelper = output.hold
             operation.completion?(.failure(.cleanupUnknown))
+            operation.settlers.forEach { $0(.cleanupUnknown) }
             return
         }
         if operation.stopping {
             operation.waiters.forEach { $0() }
+            operation.settlers.forEach { $0(.idle) }
             return
         }
         let delivered = now()
