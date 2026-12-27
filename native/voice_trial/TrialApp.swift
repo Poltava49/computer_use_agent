@@ -11,6 +11,8 @@ private enum TrialTarget {
 
 @MainActor
 final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    // The owner supplies granted ports before enabling the general voice path.
+    var computerCoordinator: ComputerUseCoordinator?
     private let planner = TrialPlanner()
     private lazy var mode: NSPopUpButton = {
         let selector = NSPopUpButton()
@@ -316,6 +318,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 : "Произнесите команду."
         case .partial(let text):
             guard recording else { return }
+            if let computerCoordinator { computerCoordinator.partial(text); return }
             if wake.enabled {
                 let addressed = wake.partial(text)
                 waves.setMode(addressed ? "listen" : "hidden")
@@ -330,6 +333,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
             status.stringValue = "Распознаю команду…"
         case .finalText(let text):
             hideWaves()
+            if let computerCoordinator { computerCoordinator.final(text); return }
             if wake.enabled {
                 guard wake.accepts(text) else {
                     finish("Сеанс ожидания завершён.", outcome: .ignored)
@@ -352,6 +356,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func stop() {
+        computerCoordinator?.cancel()
         guard launch.deadline != nil else { return }
         log(launch.sent ? .cancelledAfterRequest : .cancelled)
         finish(launch.sent ? "Запрос уже отправлен. Проверьте окно приложения." : "Проба остановлена.")

@@ -43,6 +43,7 @@ jobs:
       - run: sh tests/native/voice_trial/run-browser-regression-checks.sh
       - run: sh tests/native/voice_trial/run-ui-observation-checks.sh
       - run: sh tests/native/voice_trial/run-ui-action-checks.sh
+      - run: sh tests/native/voice_trial/run-computer-loop-checks.sh
       - run: sh tests/native/voice_trial/run-browser-port-checks.sh
       - run: sh tests/native/voice_trial/run-active-browser-checks.sh
       - run: sh tests/native/voice_trial/run-browser-binding-checks.sh
