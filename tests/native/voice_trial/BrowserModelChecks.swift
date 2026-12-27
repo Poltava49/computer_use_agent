@@ -36,6 +36,9 @@ struct BrowserModelChecks {
 
     @MainActor static func evaluate(_ prompt: BrowserPrompt, spawn: TrialPlanner.Spawn? = nil,
                                     timeout: TimeInterval = 30) async -> Reply {
+        #if DIAGNOSTIC_CHECKS
+        precondition(spawn != nil, "isolated checks require a fake process")
+        #endif
         let planner = TrialPlanner(measure: { _, _ in })
         return await withCheckedContinuation { done in
             var finished = false
@@ -48,7 +51,10 @@ struct BrowserModelChecks {
             DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
                 guard !finished else { return }
                 finished = true
-                planner.stop { done.resume(returning: Reply(data: nil)) }
+                // TrialPlanner finishes through a weak capture on the main queue.
+                planner.stop { [planner] in
+                    withExtendedLifetime(planner) { done.resume(returning: Reply(data: nil)) }
+                }
             }
         }
     }

@@ -185,8 +185,14 @@ struct BrowserPressChecks {
         precondition(!action.busy && !action.locked && source.presses == 0)
     }
 
-    @MainActor static func main() async {
+    @MainActor static func main() {
+        // Foundation Process termination notifications need the main run loop.
         alarm(20)
+        Task { await run(); exit(0) }
+        RunLoop.main.run()
+    }
+
+    @MainActor static func run() async {
         input()
         promptStructure()
         BrowserProviderChecks.mapping()
