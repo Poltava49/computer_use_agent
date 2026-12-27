@@ -8,7 +8,7 @@ trap 'rm -rf "$tmp"' EXIT
 src=native/voice_trial
 swiftc -D DIAGNOSTIC_CHECKS -warnings-as-errors -module-cache-path "$cache" \
     "$src/BrowserDiagnostic.swift" \
-    "$src/BrowserAction.swift" "$src/BrowserObservation.swift" "$src/BrowserPanel.swift" \
+    "$src/BrowserAction.swift" "$src/BrowserObservation.swift" "$src/SystemUIContracts.swift" "$src/BrowserPanel.swift" \
     "$src/BrowserPlanner.swift" "$src/TrialPlanner.swift" "$src/TrialPlan.swift" \
     "$src/DraftPlan.swift" "$src/WindowAction.swift" "$src/FastResponse.swift" \
     tests/native/voice_trial/BrowserDiagnosticChecks.swift tests/native/voice_trial/BrowserModelChecks.swift \

@@ -86,6 +86,6 @@ cat >>"$tmp/BindingChecks.swift" <<'SWIFT'
 }
 SWIFT
 swiftc -warnings-as-errors -module-cache-path "$PWD/build/active-cache" \
-    "$src/BrowserDiagnostic.swift" "$src/BrowserObservation.swift" \
+    "$src/BrowserDiagnostic.swift" "$src/BrowserObservation.swift" "$src/SystemUIContracts.swift" \
     "$tmp/BindingChecks.swift" -o "$tmp/checks"
 "$tmp/checks"

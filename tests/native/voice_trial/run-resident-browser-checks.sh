@@ -7,7 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 src="${1:-.}/native/voice_trial"
 compile() {
     swiftc "$@" -warnings-as-errors -module-cache-path "$PWD/build/resident-cache" \
-        "$src/BrowserDiagnostic.swift" "$src/BrowserObservation.swift" "$src/BrowserPlanner.swift" \
+        "$src/BrowserDiagnostic.swift" "$src/BrowserObservation.swift" "$src/SystemUIContracts.swift" "$src/BrowserPlanner.swift" \
         "$src/TrialPlanner.swift" "$src/TrialPlan.swift" "$src/DraftPlan.swift" \
         "$src/FastResponse.swift" tests/native/voice_trial/ResidentBrowserChecks.swift -o "$tmp/checks"
     "$tmp/checks"
