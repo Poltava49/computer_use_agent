@@ -110,6 +110,10 @@ final class ActionPermit: @unchecked Sendable {
 
     func restrictClaim(lower: TimeInterval, upper: TimeInterval) {
         lock.withLock {
+            guard lower.isFinite, upper.isFinite, lower <= upper else {
+                cancelled = true
+                return
+            }
             if let previous = restrictedInterval {
                 restrictedInterval = (max(previous.0, lower), min(previous.1, upper))
             } else { restrictedInterval = (lower, upper) }

@@ -1,7 +1,6 @@
 import Foundation
 
-// Pure native policy seam. The extraction preserves the prior decisions so that
-// independent regression checks can demonstrate each defect before its repair.
+// Native policy is shared by the retained AX adapter and isolated regression checks.
 enum SystemUIBoundary {
     struct TextAccess {
         let writable: Bool
@@ -11,7 +10,8 @@ enum SystemUIBoundary {
     static func text(role: String, subrole: String?, protection: Bool?,
                      metadataValid: Bool, settable: Bool,
                      readValue: () -> String?) -> TextAccess {
-        let plain = role != "AXSecureTextField" && subrole != "AXSecureTextField" &&
+        let plain = metadataValid && protection != true &&
+            role != "AXSecureTextField" && subrole != "AXSecureTextField" &&
             (protection == false || subrole == "AXSearchField")
         let writable = plain && settable
         let text = writable ? readValue().flatMap { SystemUIValidation.text($0) ? $0 : nil } : nil
@@ -28,8 +28,10 @@ enum SystemUIBoundary {
         let freshMember: Bool
     }
     static func scrollAllowed(_ facts: ScrollFacts, phase: Phase) -> Bool {
-        guard facts.isScroll, phase != .verify else { return true }
-        return facts.originalMember
+        guard facts.isScroll else { return true }
+        return facts.originalAreaIsScroll && facts.originalMember &&
+            facts.freshAreaSame && facts.freshAreaIsScroll &&
+            facts.freshGoalSame && facts.freshMember
     }
     struct SendBounds {
         let caller: TimeInterval
@@ -38,8 +40,13 @@ enum SystemUIBoundary {
         let capturedAt: TimeInterval
         let expiresAt: TimeInterval
     }
-    static func dispatchDeadline(_ bounds: SendBounds) -> TimeInterval { bounds.caller }
+    static func dispatchDeadline(_ bounds: SendBounds) -> TimeInterval {
+        guard [bounds.caller, bounds.lease, bounds.grant, bounds.capturedAt, bounds.expiresAt]
+            .allSatisfy({ $0.isFinite }), bounds.capturedAt <= bounds.expiresAt,
+            bounds.expiresAt <= bounds.capturedAt + 2 else { return .nan }
+        return min(bounds.caller, bounds.lease, bounds.grant, bounds.expiresAt)
+    }
     static func configureClaim(_ permit: ActionPermit, bounds: SendBounds) {
-        // The original dispatch did not narrow the permit's claim interval.
+        permit.restrictClaim(lower: bounds.capturedAt, upper: dispatchDeadline(bounds))
     }
 }
