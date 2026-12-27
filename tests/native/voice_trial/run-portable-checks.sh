@@ -1,5 +1,7 @@
 #!/bin/sh
 set -eu
+unset TRIAL_SIGNING_IDENTITY TRIAL_SIGNING_KEYCHAIN
+export TRIAL_ADHOC=1
 cd "$(dirname "$0")/../../.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
