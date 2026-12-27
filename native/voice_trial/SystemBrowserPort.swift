@@ -84,20 +84,24 @@ private final class SystemBrowserSource: BrowserSource, @unchecked Sendable {
 
     private func allowed(_ area: AXUIElement, _ deadline: TimeInterval) -> Bool {
         guard let url = value(area, kAXURLAttribute, deadline) as? URL else { return false }
-        return url.isFileURL && url.host?.isEmpty != false &&
-            url.standardizedFileURL.resolvingSymlinksInPath() == document
+        return BrowserDocument.matches(url, allowed: document)
     }
 
     private func sameContext(_ app: NSRunningApplication, _ window: AXUIElement,
-                             _ area: AXUIElement, _ deadline: TimeInterval) -> Bool {
+                             _ area: AXUIElement, _ path: [AXUIElement], _ deadline: TimeInterval) -> Bool {
         guard let active = frontmost(), active.isEqual(app),
               let focused = element(value(AXUIElementCreateApplication(app.processIdentifier),
                                           kAXFocusedWindowAttribute, deadline)),
               CFEqual(focused, window), allowed(area, deadline), now < deadline else { return false }
+        guard path.count >= 2, CFEqual(path[0], window), CFEqual(path.last!, area) else { return false }
+        for index in 0..<(path.count - 1) {
+            guard let current = children(path[index], deadline),
+                  current.contains(where: { CFEqual($0, path[index + 1]) }) else { return false }
+        }
         return true
     }
 
-    private func context(_ deadline: TimeInterval) -> (NSRunningApplication, AXUIElement, AXUIElement, [AXUIElement])? {
+    private func context(_ deadline: TimeInterval) -> (NSRunningApplication, AXUIElement, AXUIElement, [AXUIElement], [AXUIElement])? {
         guard now < deadline, let app = frontmost() else { return nil }
         let owner = AXUIElementCreateApplication(app.processIdentifier)
         guard let window = element(value(owner, kAXFocusedWindowAttribute, deadline)),
@@ -122,16 +126,21 @@ private final class SystemBrowserSource: BrowserSource, @unchecked Sendable {
             return BrowserTreeNode(role: role, children: ids)
         }
         guard let tree else { return nil }
-        let areas = tree.filter { $0.value.role == "AXWebArea" }.map(\.key)
-        guard areas.count == 1, let areaID = areas.first,
-              sameContext(app, window, elements[areaID], deadline) else { return nil }
+        guard let areaID = BrowserTree.webArea(in: tree) else { return nil }
+        var pathIDs = [areaID]
+        while let child = pathIDs.last, child != 0 {
+            guard let parent = tree.first(where: { $0.value.children.contains(child) })?.key else { return nil }
+            pathIDs.append(parent)
+        }
+        let path = pathIDs.reversed().map { elements[$0] }
+        guard sameContext(app, window, elements[areaID], path, deadline) else { return nil }
         var descendants = [AXUIElement]()
         var pending = [areaID]
         while let id = pending.popLast() {
             descendants.append(elements[id])
             pending.append(contentsOf: tree[id]!.children)
         }
-        return (app, window, elements[areaID], descendants)
+        return (app, window, elements[areaID], descendants, path)
     }
 
     private func target(_ item: AXUIElement, ref: String, deadline: TimeInterval) -> BrowserTarget? {
@@ -151,7 +160,7 @@ private final class SystemBrowserSource: BrowserSource, @unchecked Sendable {
 
     func read(deadline: TimeInterval) -> [BrowserTarget]? {
         clear()
-        guard let (app, window, area, elements) = context(deadline) else { return nil }
+        guard let (app, window, area, elements, path) = context(deadline) else { return nil }
         var result = [BrowserTarget]()
         for item in elements {
             guard now < deadline else { clear(); return nil }
@@ -162,7 +171,7 @@ private final class SystemBrowserSource: BrowserSource, @unchecked Sendable {
                 guard result.count <= 16 else { clear(); return nil }
             }
         }
-        guard !result.isEmpty, sameContext(app, window, area, deadline) else { clear(); return nil }
+        guard !result.isEmpty, sameContext(app, window, area, path, deadline) else { clear(); return nil }
         retained = (app, window, area)
         expiry = deadline
         return result
@@ -172,12 +181,12 @@ private final class SystemBrowserSource: BrowserSource, @unchecked Sendable {
         let deadline = min(deadline, expiry)
         guard let (originalApp, originalWindow, originalArea) = retained,
               let item = targets[targetRef],
-              let (app, window, area, elements) = context(deadline),
+              let (app, window, area, elements, path) = context(deadline),
               !originalApp.isTerminated, originalApp.isEqual(app),
               CFEqual(originalWindow, window), CFEqual(originalArea, area),
               elements.contains(where: { CFEqual($0, item) }) else { return nil }
         guard let result = target(item, ref: targetRef, deadline: deadline),
-              sameContext(app, window, area, deadline) else { return nil }
+              sameContext(app, window, area, path, deadline) else { return nil }
         return result
     }
 

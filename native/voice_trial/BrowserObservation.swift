@@ -110,6 +110,11 @@ struct BrowserTreeNode {
 }
 
 enum BrowserTree {
+    static func webArea(in tree: [Int: BrowserTreeNode]) -> Int? {
+        let areas = tree.filter { $0.value.role == "AXWebArea" }.map(\.key)
+        return areas.count == 1 ? areas[0] : nil
+    }
+
     static func walk(root: Int, read: (Int) -> BrowserTreeNode?) -> [Int: BrowserTreeNode]? {
         var result = [Int: BrowserTreeNode]()
         var pending = [(root, 0)]
@@ -121,5 +126,14 @@ enum BrowserTree {
             pending.append(contentsOf: node.children.map { ($0, depth + 1) })
         }
         return result
+    }
+}
+
+enum BrowserDocument {
+    static func matches(_ candidate: URL, allowed: URL) -> Bool {
+        candidate.isFileURL && allowed.isFileURL &&
+            candidate.host?.isEmpty != false && allowed.host?.isEmpty != false &&
+            candidate.standardizedFileURL.resolvingSymlinksInPath() ==
+                allowed.standardizedFileURL.resolvingSymlinksInPath()
     }
 }
