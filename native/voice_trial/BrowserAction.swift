@@ -38,6 +38,9 @@ struct UIConfirmedAction: Sendable {
         self.permit = permit
     }
 
+    func configureSystemClaim(_ bounds: SystemUIBoundary.SendBounds) {
+        SystemUIBoundary.configureClaim(permit, bounds: bounds)
+    }
     func sharesPermit(_ other: ActionPermit) -> Bool { permit === other }
     func limitingDeadline(to value: TimeInterval) -> Self? {
         guard value.isFinite else { return nil }

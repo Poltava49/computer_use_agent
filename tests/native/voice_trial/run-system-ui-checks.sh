@@ -8,7 +8,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 src=native/voice_trial
 swiftc -warnings-as-errors -module-cache-path "$PWD/build/system-cache" \
-    "$src/BrowserAction.swift" "$src/BrowserObservation.swift" "$src/SystemUIContracts.swift" "$src/BrowserPlanner.swift" \
+    "$src/BrowserAction.swift" "$src/SystemUIBoundary.swift" "$src/BrowserObservation.swift" "$src/SystemUIContracts.swift" "$src/BrowserPlanner.swift" \
     "$src/BrowserDiagnostic.swift" "$src/TrialPlanner.swift" "$src/TrialPlan.swift" \
     "$src/DraftPlan.swift" "$src/WindowAction.swift" "$src/SystemUIAction.swift" \
     tests/native/voice_trial/SystemUIChecks.swift \
