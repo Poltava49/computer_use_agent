@@ -41,7 +41,7 @@ final class ComputerUseOwner {
     private var running = false
     private var startedController = false
     private var cleaning = false
-    var busy: Bool { running || controller.busy }
+    var busy: Bool { running || cleaning || controller.busy }
 
     static func compose(execution: any SystemUIExecutionPort,
                         grant: any ComputerWindowGrantPort,
@@ -112,18 +112,23 @@ final class ComputerUseOwner {
         guard generation == id else { return }
         generation = UUID(); authorization.deadline = nil
         pendingConsent?(nil); presenter.cancel(); grant.cancel(); timer?.cancel()
-        await grant.revoke()
-        running = false; presenter.status("Команда не запущена. Доступ не подтверждён.")
+        cleanGrant("Команда не запущена. Доступ не подтверждён.")
     }
     func stop() {
         generation = UUID(); authorization.deadline = nil; timer?.cancel()
         pendingConsent?(nil); presenter.cancel()
         guard running || controller.busy else { return }
         if startedController { coordinator.cancel() }
-        else {
-            guard !cleaning else { return }; cleaning = true
-            grant.cancel()
-            Task { await grant.revoke(); cleaning = false; running = false; presenter.status("Остановлено.") }
+        else { cleanGrant("Остановлено.") }
+    }
+    private func cleanGrant(_ message: String) {
+        guard !cleaning else { return }
+        cleaning = true; grant.cancel()
+        Task {
+            await grant.revoke()
+            // No new command can start while this single cleanup owns the grant.
+            running = false; cleaning = false; startedController = false
+            presenter.status(message)
         }
     }
     private func completed(_ result: ComputerTaskResult) {
