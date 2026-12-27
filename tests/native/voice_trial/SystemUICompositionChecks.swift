@@ -158,7 +158,7 @@ private final class Clock: @unchecked Sendable {
             precondition(session.source.captures == 4 && session.planner.calls.count == 2)
             let after = session.planner.calls[1].observation
             precondition(after.elements == session.expected && after.generation > 0)
-            precondition(session.presenter.statuses.last?.contains("succeeded") == true)
+            precondition(session.presenter.statuses.last == "Готово. Результат проверен.")
         }
         for kind in ["deny", "wrong", "changed", "stopGrant", "expiredGrant"] {
             let session = Session(cases[0])
@@ -201,13 +201,17 @@ private final class Clock: @unchecked Sendable {
             session.planner.late?()
             await Task.yield()
             precondition(session.presenter.statuses == statuses)
-            precondition(!statuses.contains { $0.contains("succeeded") })
+            precondition(!statuses.contains {
+                $0.contains("Готово.") || $0.contains("Результат проверен.") || $0.contains("succeeded")
+            })
             if kind == "noAck" {
-                precondition(statuses.last?.contains("unknown") == true && session.source.writes == 1)
+                // A locked executor reports cleanupUnknown on the post-dispatch tick.
+                precondition(statuses.last == "Очистка не подтверждена. Результат неизвестен. Повтор запрещён."
+                             && session.source.writes == 1)
                 precondition(session.planner.calls.count == 1)
             } else if kind == "falseComplete" {
                 precondition(session.source.writes == 1 && session.source.captures == 4)
-                precondition(statuses.last?.contains("failed") == true)
+                precondition(statuses.last == "Не удалось подтвердить результат команды.")
             } else {
                 precondition(session.source.writes == 0 && session.source.events.isEmpty)
                 precondition(session.planner.calls.count == 1)

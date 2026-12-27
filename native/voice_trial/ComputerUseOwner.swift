@@ -133,8 +133,6 @@ final class ComputerUseOwner {
     }
     private func completed(_ result: ComputerTaskResult) {
         authorization.deadline = nil; timer?.cancel(); running = false
-        presenter.status("Статус: \(result.status.rawValue). Действий: \(result.actionCount). " +
-            (result.reason == .cleanupUnknown ? "Очистка не подтверждена. Повтор запрещён." : "") +
-            (result.clarificationQuestion.map { "\n" + $0 } ?? ""))
+        presenter.status(ComputerPresentationText.result(result))
     }
 }
