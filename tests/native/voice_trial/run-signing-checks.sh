@@ -112,7 +112,14 @@ echo "public synthetic bytes" >"$tmp/leaf"
 hash=$(shasum -a 1 "$tmp/leaf" | awk '{ print toupper($1) }')
 lower=$(printf '%s' "$hash" | tr '[:upper:]' '[:lower:]')
 other=0000000000000000000000000000000000000000
-fail() { echo "Signing check failed: $1" >&2; exit 1; }
+fail() {
+    echo "Signing check failed: $1" >&2
+    for log in errors trace; do
+        echo "Synthetic build $log" >&2
+        cat "$tmp/$log" >&2
+    done
+    exit 1
+}
 build() {
     expected=
     for item in "$@"; do
