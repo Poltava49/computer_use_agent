@@ -76,6 +76,7 @@ def prompt(fd: int, phase: str) -> bytes:
 
 def check_counter(counter: Path, *, serving: bool) -> None:
     data = json.loads(counter.read_text())
+    assert data["mcp_loaded"] is serving
     assert data["refs_closed"] is True
     assert data["fds_closed"] is True
     assert data["tty_closed"] is True
@@ -133,13 +134,60 @@ async def sdk_initialize(
 
 
 async def sdk_shutdown(child: Process, shutdown: str) -> None:
+    status: int | None
     assert child.stdin is not None
     if shutdown == "eof":
         await child.stdin.aclose()
     else:
         os.kill(child.pid, signal.SIGTERM)
-    async with asyncio.timeout(2):
-        assert await child.wait() == (0 if shutdown == "eof" else _TERM_EXIT)
+    try:
+        async with asyncio.timeout(2):
+            status = await child.wait()
+    except TimeoutError:
+        status = child.returncode
+        code = "deadline"
+    else:
+        if status == (0 if shutdown == "eof" else _TERM_EXIT):
+            return
+        code = "wrong_exit"
+    evidence = json.dumps(
+        {
+            "phase": "shutdown",
+            "mode": "eof" if shutdown == "eof" else "term",
+            "code": code,
+            "exit_code": status,
+        }
+    )
+    raise AssertionError(evidence)
+
+
+@pytest.mark.parametrize("deadline", [False, True])
+def test_picker_shutdown_diagnostic(*, deadline: bool) -> None:
+    class Stub:
+        returncode = None
+
+        @property
+        def stdin(self) -> Stub:
+            return self
+
+        async def aclose(self) -> None:
+            pass
+
+        async def wait(self) -> int:
+            if deadline:
+                message = "SECRET"
+                raise TimeoutError(message)
+            return 1
+
+    with pytest.raises(AssertionError) as failure:
+        asyncio.run(sdk_shutdown(cast("Process", Stub()), "eof"))
+    assert failure.value.__context__ is None
+    assert json.loads(str(failure.value)) == {
+        "phase": "shutdown",
+        "mode": "eof",
+        "code": "deadline" if deadline else "wrong_exit",
+        "exit_code": None if deadline else 1,
+    }
 
 
 async def sdk_exchange(

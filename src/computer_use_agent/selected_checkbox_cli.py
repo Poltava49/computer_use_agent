@@ -6,9 +6,9 @@ import asyncio
 import sys
 from typing import Never
 
+from computer_use_agent.execution import Session
 from computer_use_agent.lifecycle import ShutdownError, supervise
 from computer_use_agent.macos import _worker
-from computer_use_agent.mcp_stdio import serve
 from computer_use_agent.selected_checkbox import (
     SelectedCheckboxSelection,
     SelectedCheckboxSession,
@@ -18,6 +18,13 @@ _MAX_INDEX = 63
 _MAX_PID = 2147483647
 _MAX_CHILD = 15
 _MAX_DEPTH = 4
+
+
+async def serve(session: Session) -> None:
+    """Load the SDK only after local selection and confirmation."""
+    from computer_use_agent import mcp_stdio  # noqa: PLC0415 -- delay SDK.
+
+    await mcp_stdio.serve(session)
 
 
 def _pid(value: str) -> int:
