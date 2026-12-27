@@ -94,6 +94,7 @@ final class ActionPermit: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
     private var claimed = false
+    private var restrictedInterval: (TimeInterval, TimeInterval)?
 
     let cancellation = DispatchSemaphore(value: 0)
     var isCancelled: Bool { lock.withLock { cancelled } }
@@ -107,9 +108,27 @@ final class ActionPermit: @unchecked Sendable {
         }
     }
 
+    func restrictClaim(lower: TimeInterval, upper: TimeInterval) {
+        lock.withLock {
+            guard lower.isFinite, upper.isFinite, lower <= upper else {
+                cancelled = true
+                return
+            }
+            if let previous = restrictedInterval {
+                restrictedInterval = (max(previous.0, lower), min(previous.1, upper))
+            } else { restrictedInterval = (lower, upper) }
+        }
+    }
+
     func claim(before expiry: TimeInterval, now: () -> TimeInterval) -> Bool {
         lock.withLock {
-            guard !cancelled, !claimed, now() < expiry else { return false }
+            guard !cancelled, !claimed else { return false }
+            let instant = now()
+            guard instant < expiry else { return false }
+            if let (lower, upper) = restrictedInterval {
+                guard lower.isFinite, upper.isFinite, instant.isFinite,
+                      lower <= instant, instant < upper else { return false }
+            }
             claimed = true
             return true
         }
