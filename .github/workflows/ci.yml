@@ -28,6 +28,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+      - run: sh tests/native/voice_trial/run-signing-checks.sh
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: sh tests/native/voice_trial/run-portable-checks.sh "$(command -v python3)"
       - run: sh tests/native/voice_trial/run-draft-checks.sh
       - run: sh tests/native/voice_trial/run-window-checks.sh
       - run: sh tests/native/voice_trial/run-fast-checks.sh

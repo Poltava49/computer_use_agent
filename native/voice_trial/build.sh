@@ -3,6 +3,8 @@ set -eu
 
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 source_dir="$root/native/voice_trial"
+. "$source_dir/signing.sh"
+trial_signing_preflight
 app="$root/build/Samantha Voice Trial.app"
 if [ ! -x "$root/.venv/bin/python" ]; then
     printf '%s\n' 'Сначала выполните uv sync --locked.' >&2
@@ -52,6 +54,5 @@ for module in __init__ voice_cycle voice_trial; do
         "$app/Contents/Resources/computer_use_agent/$module.py"
 done
 printf '%s' "$python" > "$app/Contents/Resources/python-path"
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+trial_sign_app "$app"
 printf '%s\n' "$app"
