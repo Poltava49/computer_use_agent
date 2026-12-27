@@ -198,4 +198,3 @@ protocol SystemUIAuthorizationSource: SystemUISource {
     func authorizeWindow(_ token: UUID, taskDeadline: TimeInterval,
                          deadline: TimeInterval) -> Bool
 }
-
