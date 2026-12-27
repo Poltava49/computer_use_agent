@@ -324,10 +324,13 @@ private final class SystemBrowserSource: BrowserSource, @unchecked Sendable {
         }
         guard status == .success,
               let actions = rawActions as? [String], actions.contains(kAXPressAction) else { return nil }
-        let name = (value(item, kAXTitleAttribute, deadline) as? String)
+        let title = value(item, kAXTitleAttribute, deadline) as? String
+        // A missing title permits description fallback; a failed AX read does not.
+        guard lastFailure == nil else { return nil }
+        let name = title
             .flatMap { $0.isEmpty ? nil : $0 }
             ?? (value(item, kAXDescriptionAttribute, deadline) as? String)
-        guard let name, now < deadline else { return nil }
+        guard lastFailure == nil, let name, now < deadline else { return nil }
         return BrowserTarget(ref: ref, name: name, expanded: expanded)
     }
 
