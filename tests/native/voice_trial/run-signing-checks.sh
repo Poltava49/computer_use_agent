@@ -10,7 +10,8 @@ app="$project/build/Samantha Voice Trial.app"
 bin="$tmp/tools"
 mkdir -p "$bin" "$project/.venv/bin" "$project/native" "$project/src/computer_use_agent"
 cp -R native/voice_trial "$project/native/"
-for module in __init__ voice_cycle voice_trial; do
+modules='__init__ voice_cycle voice_trial codex_events codex_transport codex_runner'
+for module in $modules; do
     cp "src/computer_use_agent/$module.py" "$project/src/computer_use_agent/"
 done
 
@@ -135,9 +136,16 @@ build() {
         esac
     done
     : >"$tmp/trace"
-    (cd "$project" && env -i PATH="$bin:/usr/bin:/bin" TOOLS="$bin" TRACE="$tmp/trace" \
+    if (cd "$project" && env -i PATH="$bin:/usr/bin:/bin" TOOLS="$bin" TRACE="$tmp/trace" \
         EXPECTED_KEYCHAIN="$expected" APP="$app" TMPDIR="$tmp/public data" LEAF="$tmp/leaf" HASH="$hash" OTHER="$other" \
-        "$@" /bin/sh -c 'export BUILD_PID=$$; exec /bin/sh native/voice_trial/build.sh') >"$tmp/output" 2>"$tmp/errors"
+        "$@" /bin/sh -c 'export BUILD_PID=$$; exec /bin/sh native/voice_trial/build.sh') >"$tmp/output" 2>"$tmp/errors"; then
+        for module in $modules; do
+            cmp -s "$project/src/computer_use_agent/$module.py" \
+                "$app/Contents/Resources/computer_use_agent/$module.py" || return 1
+        done
+    else
+        return "$?"
+    fi
 }
 
 # Previously the missing mode silently selected ad hoc and replaced existing outputs.
@@ -216,5 +224,14 @@ for failure in clang++ swiftc sign verify extract missing_leaf wrong_leaf broken
         verify) assert_trace security clang++ swiftc sign verify ;;
         *) assert_trace security clang++ swiftc sign verify extract ;;
     esac
+done
+# Omit files only in this private source tree; no source module is executed.
+for module in $modules; do
+    source_file="$project/src/computer_use_agent/$module.py"
+    mv "$source_file" "$source_file.omitted"
+    if build TRIAL_ADHOC=1; then fail "missing packaged module accepted"; fi
+    mv "$source_file.omitted" "$source_file"
+    test ! -s "$tmp/output" || fail "printed success with a missing module"
+    assert_trace swiftc
 done
 echo "Signing checks OK"
