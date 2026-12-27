@@ -81,7 +81,10 @@ final class ComputerUseOwner {
         guard instant.isFinite else { presenter.status("Ошибка часов."); return }
         let deadline = instant + 60, id = UUID()
         generation = id; running = true; startedController = false
-        timer = scheduler.schedule(at: deadline) { [weak self] in self?.stop() }
+        timer = scheduler.schedule(at: deadline) { [weak self] in
+            guard let self, self.generation == id, self.running else { return }
+            self.stop()
+        }
         Task {
             let offer = await grant.offerWindow(deadline: min(instant + 3, deadline))
             guard valid(id, deadline), let offer else { await abandon(id); return }
@@ -126,6 +129,7 @@ final class ComputerUseOwner {
     private func completed(_ result: ComputerTaskResult) {
         authorization.deadline = nil; timer?.cancel(); running = false
         presenter.status("Статус: \(result.status.rawValue). Действий: \(result.actionCount). " +
-            (result.reason == .cleanupUnknown ? "Очистка не подтверждена. Повтор запрещён." : ""))
+            (result.reason == .cleanupUnknown ? "Очистка не подтверждена. Повтор запрещён." : "") +
+            (result.clarificationQuestion.map { "\n" + $0 } ?? ""))
     }
 }
