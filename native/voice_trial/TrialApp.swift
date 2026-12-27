@@ -592,7 +592,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
         status.stringValue = "Проверяю кнопки Safari…"
         var rejection: BrowserDiagnostic?
         browserAction.begin(request, deadline: deadline, select: { [planner] input, completion in
-            planner.startBrowser(input, completion: completion)
+            planner.startBrowser(input, deadline: deadline, completion: completion)
         }, onReject: { [weak self] diagnostic in
             guard let self, self.active(generation) else { return }
             rejection = diagnostic
