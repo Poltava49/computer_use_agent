@@ -49,7 +49,8 @@ swiftc "$@" -warnings-as-errors -module-cache-path "$cache" \
     "$source_dir"/*.swift -o "$app/Contents/MacOS/SamanthaVoiceTrial"
 cp "$source_dir/Info.plist" "$app/Contents/Info.plist"
 cp "$source_dir/classify.py" "$app/Contents/Resources/classify.py"
-for module in __init__ voice_cycle voice_trial; do
+cp "$source_dir/codex_plan.py" "$app/Contents/Resources/codex_plan.py"
+for module in __init__ voice_cycle voice_trial codex_events codex_transport codex_runner; do
     cp "$root/src/computer_use_agent/$module.py" \
         "$app/Contents/Resources/computer_use_agent/$module.py"
 done
