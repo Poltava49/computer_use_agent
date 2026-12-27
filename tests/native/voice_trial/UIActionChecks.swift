@@ -25,16 +25,18 @@ private final class Store: UIActionPort, @unchecked Sendable {
     var writes = 0
     var inspectLock: (() -> Void)?
 
-    init(_ property: UIBooleanProperty = .checked, _ desired: Bool = true) {
+    init(_ property: UIBooleanProperty = .checked, _ desired: Bool = true,
+         names: (String, String) = ("Остров", "Берег"), targetFirst: Bool = false) {
         self.property = property
         self.desired = desired
         let button = property == .expanded
-        let target = UIElement(ref: UUID().uuidString, name: "Остров", role: button ? .button : .checkbox,
+        let target = UIElement(ref: UUID().uuidString, name: names.0, role: button ? .button : .checkbox,
                                state: button ? .expandable(false) : .checked(!desired))!
-        let other = UIElement(ref: UUID().uuidString, name: "Берег", role: .checkbox, state: .checked(false))!
+        let other = UIElement(ref: UUID().uuidString, name: names.1, role: .checkbox, state: .checked(false))!
         before = target
         item = target
-        snapshot = UIObservation(snapshotID: UUID().uuidString, elements: [other, target])!
+        let ordered = targetFirst ? [target, other] : [other, target]
+        snapshot = UIObservation(snapshotID: UUID().uuidString, elements: ordered)!
     }
 
     @MainActor func confirmation() -> UIConfirmedAction {
@@ -147,18 +149,22 @@ private func proposals() {
 @MainActor
 private func transitions() {
     for (property, desired) in [(UIBooleanProperty.expanded, true), (.checked, false), (.checked, true)] {
-        let store = Store(property, desired)
-        let executor = UIActionExecutor(now: { store.time })
-        store.inspectLock = { precondition(!executor.locked) }
-        let action = store.confirmation()
-        let copy = action
-        precondition(executor.execute(action, port: store) == .verified)
-        precondition(store.events == ["read", "send", "recheck", "claim", "dispatch", "write", "read"])
-        precondition(store.item.state == action.postcondition.state && !store.neighbor && store.permit.sent)
-        store.item = store.before
-        precondition(executor.execute(copy, port: store) != .verified)
-        precondition(store.claims == 1 && store.sends == 1 && store.writes == 1 && store.item == store.before)
-        store.inspectLock = nil
+        for names in [("Остров", "Берег"), ("Новые поезда", "Пересадки")] {
+            for first in [false, true] {
+                let store = Store(property, desired, names: names, targetFirst: first)
+                let executor = UIActionExecutor(now: { store.time })
+                store.inspectLock = { precondition(!executor.locked) }
+                let action = store.confirmation()
+                let copy = action
+                precondition(executor.execute(action, port: store) == .verified)
+                precondition(store.events == ["read", "send", "recheck", "claim", "dispatch", "write", "read"])
+                precondition(store.item.state == action.postcondition.state && !store.neighbor && store.permit.sent)
+                store.item = store.before
+                precondition(executor.execute(copy, port: store) != .verified)
+                precondition(store.claims == 1 && store.sends == 1 && store.writes == 1 && store.item == store.before)
+                store.inspectLock = nil
+            }
+        }
     }
 }
 
