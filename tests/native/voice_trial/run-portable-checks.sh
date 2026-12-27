@@ -8,7 +8,8 @@ trap 'rm -rf "$tmp"' EXIT
 project="$tmp/source tree"
 mkdir -p "$project/native" "$project/src/computer_use_agent"
 cp -R native/voice_trial "$project/native/"
-for module in __init__ voice_cycle voice_trial; do
+modules='__init__ voice_cycle voice_trial codex_events codex_transport codex_runner'
+for module in $modules; do
     cp "src/computer_use_agent/$module.py" "$project/src/computer_use_agent/"
 done
 "${1:-.venv/bin/python}" -I -m venv --without-pip "$project/.venv"
@@ -18,6 +19,10 @@ mv "$built" "$app"
 mv "$project" "$tmp/offline"
 codesign --verify --deep --strict "$app"
 resources="$app/Contents/Resources"
+for module in $modules; do
+    cmp "src/computer_use_agent/$module.py" \
+        "$resources/computer_use_agent/$module.py"
+done
 python=$(cat "$resources/python-path")
 if [ ! -x "$python" ]; then
     echo "Missing Python after moving the build tree" >&2
