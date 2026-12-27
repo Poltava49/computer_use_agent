@@ -533,8 +533,20 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private func planBrowser(_ request: String, generation: Int) {
         guard let browserAction, let deadline = launch.deadline else { return }
         status.stringValue = "Проверяю кнопки Safari…"
-        browserAction.begin(request, deadline: deadline, select: planner.startBrowser) { [weak self] result in
+        var rejection: BrowserDiagnostic?
+        browserAction.begin(request, deadline: deadline, select: planner.startBrowser, onReject: { [weak self] diagnostic in
             guard let self, self.active(generation) else { return }
+            rejection = diagnostic
+            TrialLog.browserRejected(diagnostic, attempt: generation)
+        }) { [weak self] result in
+            guard let self else { return }
+            // onReject and result are delivered synchronously on MainActor.
+            // A delivered refusal has already passed the deadline check.
+            if rejection != nil {
+                guard self.launch.generation == generation, self.launch.deadline != nil else { return }
+            } else {
+                guard self.active(generation) else { return }
+            }
             switch result {
             case .proposed(let token, let name):
                 let confirm = NSButton(title: "Раскрыть", target: self, action: #selector(self.confirmBrowser))
@@ -547,7 +559,7 @@ final class VoiceTrial: NSObject, NSApplicationDelegate, NSWindowDelegate {
                 self.status.stringValue = "Подтвердите раскрытие в панели над Safari."
             case .verified: self.finish("Кнопка раскрыта.")
             case .clarify: self.finish("Уточните, какую кнопку раскрыть.")
-            case .rejected: self.finish("Не удалось выбрать или проверить кнопку в активной вкладке Safari.")
+            case .rejected: self.finish(rejection?.message ?? "Не удалось выбрать или проверить кнопку в активной вкладке Safari.")
             case .unknown: self.finish("Результат неизвестен. Проверьте Safari и перезапустите Саманту.")
             }
         }
