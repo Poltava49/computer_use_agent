@@ -1,6 +1,64 @@
 // Copyright 2026 Computer Use Agent contributors
 import Foundation
 
+enum UIRole: Sendable { case button, checkbox, text }
+enum UIElementState: Equatable, Sendable {
+    case expandable(Bool), checked(Bool), readOnly
+}
+enum UICapability: Hashable, Sendable { case expand, setChecked }
+enum UIBooleanProperty: Sendable { case expanded, checked }
+
+struct UIElement: Equatable, Sendable {
+    let ref: String
+    let name: String
+    let role: UIRole
+    let state: UIElementState
+
+    var capabilities: Set<UICapability> {
+        switch (role, state) {
+        case (.button, .expandable(false)): return [.expand]
+        case (.checkbox, .checked): return [.setChecked]
+        default: return []
+        }
+    }
+
+    init?(ref: String, name: String, role: UIRole, state: UIElementState) {
+        guard UUID(uuidString: ref) != nil, ref.utf8.count == 36,
+              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              name.unicodeScalars.count <= 64,
+              !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
+        else { return nil }
+        switch (role, state) {
+        case (.button, .expandable), (.checkbox, .checked), (_, .readOnly): break
+        default: return nil
+        }
+        self.ref = ref
+        self.name = name
+        self.role = role
+        self.state = state
+    }
+}
+
+struct UIObservation: Equatable, Sendable {
+    let snapshotID: String
+    let elements: [UIElement]
+
+    init?(snapshotID: String, elements: [UIElement]) {
+        guard UUID(uuidString: snapshotID) != nil, snapshotID.utf8.count == 36,
+              (1...16).contains(elements.count),
+              Set(elements.compactMap { UUID(uuidString: $0.ref) }).count == elements.count,
+              !elements.contains(where: { UUID(uuidString: $0.ref) == UUID(uuidString: snapshotID) })
+        else { return nil }
+        self.snapshotID = snapshotID
+        self.elements = elements
+    }
+}
+
+protocol UIObservationPort: AnyObject, Sendable {
+    func observeUI(deadline: TimeInterval) -> UIObservation?
+    func clear()
+}
+
 struct BrowserHTTPSDocument: Equatable, Sendable {
     let origin: String
     private let address: Data
@@ -36,34 +94,47 @@ protocol BrowserDocumentAuthorizer: AnyObject, Sendable {
 }
 
 struct BrowserTarget: Sendable, Encodable, Equatable {
-    let ref: String
-    let name: String
-    let expanded: Bool
+    let ui: UIElement
+    var ref: String { ui.ref }
+    var name: String { ui.name }
+    var expanded: Bool { ui.state == .expandable(true) }
 
     init?(ref: String, name: String, expanded: Bool) {
-        guard UUID(uuidString: ref) != nil, ref.utf8.count == 36,
-              !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              name.unicodeScalars.count <= 64,
-              !name.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains)
-        else { return nil }
-        self.ref = ref
-        self.name = name
-        self.expanded = expanded
+        guard let ui = UIElement(ref: ref, name: name, role: .button,
+                                 state: .expandable(expanded)) else { return nil }
+        self.ui = ui
+    }
+
+    init?(ui: UIElement) {
+        guard ui.role == .button, case .expandable = ui.state else { return nil }
+        self.ui = ui
+    }
+
+    private enum CodingKeys: String, CodingKey { case ref, name, expanded }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(ref, forKey: .ref)
+        try container.encode(name, forKey: .name)
+        try container.encode(expanded, forKey: .expanded)
     }
 }
 
 struct BrowserObservation: Sendable, Equatable {
-    let snapshotID: String
-    let targets: [BrowserTarget]
+    let ui: UIObservation
+    var snapshotID: String { ui.snapshotID }
+    // The constructor admits only browser-compatible immutable elements.
+    var targets: [BrowserTarget] { ui.elements.map { BrowserTarget(ui: $0)! } }
 
     init?(snapshotID: String, targets: [BrowserTarget]) {
-        guard UUID(uuidString: snapshotID) != nil, snapshotID.utf8.count == 36,
-              (1...16).contains(targets.count),
-              Set(targets.compactMap { UUID(uuidString: $0.ref) }).count == targets.count,
-              !targets.contains(where: { UUID(uuidString: $0.ref) == UUID(uuidString: snapshotID) })
+        guard let ui = UIObservation(snapshotID: snapshotID, elements: targets.map(\.ui))
         else { return nil }
-        self.snapshotID = snapshotID
-        self.targets = targets
+        self.ui = ui
+    }
+
+    init?(ui: UIObservation) {
+        guard ui.elements.allSatisfy({ BrowserTarget(ui: $0) != nil }) else { return nil }
+        self.ui = ui
     }
 }
 
@@ -92,7 +163,7 @@ protocol BrowserSource: AnyObject, Sendable {
 extension BrowserSource { var lastFailure: BrowserReason? { nil } }
 
 // The owner confines this object and its source to a single serial worker.
-final class BrowserObservationPort: BrowserPort, @unchecked Sendable {
+final class BrowserObservationPort: BrowserPort, UIObservationPort, @unchecked Sendable {
     private(set) var lastFailure: BrowserReason?
     private let source: BrowserSource
     private let now: @Sendable () -> TimeInterval
@@ -107,10 +178,24 @@ final class BrowserObservationPort: BrowserPort, @unchecked Sendable {
     }
 
     func observe(deadline: TimeInterval) -> BrowserObservation? {
+        guard let ui = observeUI(deadline: deadline) else { return nil }
+        return BrowserObservation(ui: ui)
+    }
+
+    func observeUI(deadline: TimeInterval) -> UIObservation? {
         clear()
         lastFailure = nil
-        guard deadline.isFinite, now() < deadline,
-              let targets = source.read(deadline: deadline), now() < deadline,
+        guard deadline.isFinite else { return nil }
+        let started = now()
+        guard started.isFinite, started < deadline,
+              let targets = source.read(deadline: deadline)
+        else {
+            lastFailure = source.lastFailure
+            source.clear()
+            return nil
+        }
+        let finished = now()
+        guard finished.isFinite, finished >= started, finished < deadline,
               let result = BrowserObservation(snapshotID: UUID().uuidString, targets: targets)
         else {
             lastFailure = source.lastFailure
@@ -119,7 +204,7 @@ final class BrowserObservationPort: BrowserPort, @unchecked Sendable {
         }
         snapshot = result
         expiry = deadline
-        return result
+        return result.ui
     }
 
     func validate(snapshotID: String, targetRef: String, deadline: TimeInterval) -> BrowserValidation {
