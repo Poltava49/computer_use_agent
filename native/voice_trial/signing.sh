@@ -70,7 +70,7 @@ trial_sign_app() (
         trial_cert_dir=$(mktemp -d "${TMPDIR:-/tmp}/samantha-signature.XXXXXX") || exit 1
         trap 'rm -rf "$trial_cert_dir"' EXIT
         trap 'exit 1' HUP INT TERM
-        codesign --display --extract-certificates "$trial_cert_dir/leaf" "$trial_app" >&2 || exit 1
+        codesign --display "--extract-certificates=$trial_cert_dir/leaf" "$trial_app" >&2 || exit 1
         test -s "$trial_cert_dir/leaf0" || exit 1
         trial_leaf=$(shasum -a 1 "$trial_cert_dir/leaf0") || exit 1
         trial_leaf=${trial_leaf%% *}
