@@ -33,6 +33,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: sh tests/native/voice_trial/run-portable-checks.sh "$(command -v python3)"
+      - run: sh tests/native/voice_trial/run-install-boundary-checks.sh
       - run: sh tests/native/voice_trial/run-draft-checks.sh
       - run: sh tests/native/voice_trial/run-window-checks.sh
       - run: sh tests/native/voice_trial/run-fast-checks.sh
