@@ -1,6 +1,46 @@
 import Foundation
 import Darwin
 
+// Fixed labels only. No UI, model output, command text, or process IDs.
+enum BrowserCheckPhase: String {
+    case provider_mapping, provider_process, provider_success, provider_failure
+    case diagnostic_0, diagnostic_1, diagnostic_2, diagnostic_3, diagnostic_4, diagnostic_5
+    case diagnostic_timeout_stop, cancelled_selection
+    case action_ok, action_stale, action_lost, action_unchanged, action_no_ack
+    case action_cancelled, action_expired, action_after_send
+}
+
+enum BrowserCheckEdge: String { case begin, end }
+
+final class BrowserCheckTrace: @unchecked Sendable {
+    static let shared = BrowserCheckTrace()
+    private let lock = NSLock()
+    private var records = 0
+
+    func record(_ phase: BrowserCheckPhase, _ edge: BrowserCheckEdge) {
+        let args = CommandLine.arguments
+        guard args.count == 4, args[2] == "--phase-trace" else { return }
+        lock.lock()
+        defer { lock.unlock() }
+        guard records < 128 else { return }
+        let bytes = Array("\(phase.rawValue):\(edge.rawValue)\n".utf8)
+        let fd = open(args[3], O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW, mode_t(0o600))
+        guard fd >= 0 else { failure(); return }
+        defer { close(fd) }
+        var info = stat()
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG,
+              info.st_size + off_t(bytes.count) <= 8192 else { failure(); return }
+        let written = bytes.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+        guard written == bytes.count else { failure(); return }
+        records += 1
+    }
+
+    private func failure() {
+        // A recorder error must fail the existing empty-stderr assertion.
+        fputs("trace=unavailable\n", stderr)
+    }
+}
+
 // Synthetic inputs only. No UI, audio capture, AX port, or action executor.
 #if !DIAGNOSTIC_CHECKS
 @main

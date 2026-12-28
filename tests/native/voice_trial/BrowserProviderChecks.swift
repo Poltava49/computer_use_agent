@@ -45,6 +45,8 @@ enum BrowserProviderChecks {
         let input = BrowserPrompt("поручение", snapshot)!
         let planner = TrialPlanner(measure: { _, _ in })
         for success in [true, false] {
+            let phase: BrowserCheckPhase = success ? .provider_success : .provider_failure
+            BrowserCheckTrace.shared.record(phase, .begin)
             let result: Data? = await withCheckedContinuation { done in
                 planner.startBrowserProvider(input, spawn: { process, _, pipe in
                     process.executableURL = URL(fileURLWithPath: success ? "/usr/bin/printf" : "/usr/bin/false")
@@ -54,6 +56,7 @@ enum BrowserProviderChecks {
                 }) { done.resume(returning: $0) }
             }
             precondition(success ? input.parse(result) == .press(target.ref) : result == nil)
+            BrowserCheckTrace.shared.record(phase, .end)
         }
     }
 }

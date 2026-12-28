@@ -195,12 +195,31 @@ struct BrowserPressChecks {
     @MainActor static func run() async {
         input()
         promptStructure()
+        BrowserCheckTrace.shared.record(.provider_mapping, .begin)
         BrowserProviderChecks.mapping()
+        BrowserCheckTrace.shared.record(.provider_mapping, .end)
+        BrowserCheckTrace.shared.record(.provider_process, .begin)
         await BrowserProviderChecks.process()
+        BrowserCheckTrace.shared.record(.provider_process, .end)
         await BrowserDiagnosticChecks.run()
+        BrowserCheckTrace.shared.record(.cancelled_selection, .begin)
         await cancelledSelection()
+        BrowserCheckTrace.shared.record(.cancelled_selection, .end)
         for mode: FakeSource.Mode in [.ok, .stale, .lost, .unchanged, .noACK, .cancelled, .expired, .afterSend] {
+            let phase: BrowserCheckPhase
+            switch mode {
+            case .ok: phase = .action_ok
+            case .stale: phase = .action_stale
+            case .lost: phase = .action_lost
+            case .unchanged: phase = .action_unchanged
+            case .noACK: phase = .action_no_ack
+            case .cancelled: phase = .action_cancelled
+            case .expired: phase = .action_expired
+            case .afterSend: phase = .action_after_send
+            }
+            BrowserCheckTrace.shared.record(phase, .begin)
             await check(mode)
+            BrowserCheckTrace.shared.record(phase, .end)
         }
         print("BrowserPressChecks OK")
     }
