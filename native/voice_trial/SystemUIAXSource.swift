@@ -114,25 +114,61 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         if let url = value(item, kAXURLAttribute, deadline) as? URL { return url.absoluteString }
         return value(item, kAXDocumentAttribute, deadline) as? String
     }
+    private func grantFailure(_ stage: SystemUIGrantStage, _ reason: SystemUIGrantReason,
+                              deadline: TimeInterval) -> SystemUIGrantFailure {
+        let instant = now
+        let actual: SystemUIGrantReason = !instant.isFinite || !deadline.isFinite
+            ? .unknown : instant >= deadline ? .expired : reason
+        return SystemUIGrantFailure(stage: stage, reason: actual)
+    }
     func offerWindow(deadline: TimeInterval) -> SystemUIWindowOffer? {
+        try? offerWindowResult(deadline: deadline).get()
+    }
+    func offerWindowResult(deadline: TimeInterval) -> SystemUIWindowOfferResult {
         failed = false; candidate = nil
-        guard let app = frontmost(),
-              let window = ax(value(AXUIElementCreateApplication(app.processIdentifier),
+        guard now.isFinite, deadline.isFinite, now < deadline else {
+            return .failure(grantFailure(.offer, .unknown, deadline: deadline))
+        }
+        guard AXIsProcessTrusted() else {
+            return .failure(grantFailure(.offer, .denied, deadline: deadline))
+        }
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier > 0,
+              app.launchDate != nil, !app.isTerminated, !app.isHidden else {
+            return .failure(grantFailure(.offer, .unknown, deadline: deadline))
+        }
+        guard let window = ax(value(AXUIElementCreateApplication(app.processIdentifier),
                                     kAXFocusedWindowAttribute, deadline)),
-              let entries = tree(window, deadline: deadline) else { return nil }
+              let entries = tree(window, deadline: deadline) else {
+            return .failure(grantFailure(.offer, .unknown, deadline: deadline))
+        }
         let areas = entries.compactMap { item, _ -> AXUIElement? in
             value(item, kAXRoleAttribute, deadline) as? String == "AXWebArea" ? item : nil
         }
-        guard !failed, areas.count <= 1 else { return reject("unsupported") }
+        guard !failed else {
+            return .failure(grantFailure(.offer, .unknown, deadline: deadline))
+        }
+        guard areas.count <= 1 else {
+            return .failure(grantFailure(.offer, .unsupported, deadline: deadline))
+        }
         let identity = areas.first.flatMap { document($0, deadline: deadline) }
-        guard !failed, areas.isEmpty || identity != nil else { return reject("unsupported") }
+        guard !failed else {
+            return .failure(grantFailure(.offer, .unknown, deadline: deadline))
+        }
+        guard areas.isEmpty || identity != nil else {
+            return .failure(grantFailure(.offer, .unknown, deadline: deadline))
+        }
         let title = value(window, kAXTitleAttribute, deadline) as? String ?? ""
         let name = app.localizedName ?? ""
-        guard !failed, SystemUIValidation.text(title, limit: 256, bytes: 1024),
-              SystemUIValidation.text(name, limit: 256, bytes: 1024) else { return reject("unsupported") }
+        guard !failed else {
+            return .failure(grantFailure(.offer, .unknown, deadline: deadline))
+        }
+        guard SystemUIValidation.text(title, limit: 256, bytes: 1024),
+              SystemUIValidation.text(name, limit: 256, bytes: 1024) else {
+            return .failure(grantFailure(.offer, .unsupported, deadline: deadline))
+        }
         let token = UUID()
         candidate = (token, Context(app: app, window: window, area: areas.first, document: identity))
-        return SystemUIWindowOffer(token: token, application: name, title: title)
+        return .success(SystemUIWindowOffer(token: token, application: name, title: title))
     }
     private func current(_ context: Context, deadline: TimeInterval) -> Bool {
         guard let app = frontmost(), app.processIdentifier == context.app.processIdentifier,
@@ -152,20 +188,44 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
     }
     func authorizeWindow(_ token: UUID, taskDeadline: TimeInterval,
                          deadline: TimeInterval) -> Bool {
+        if case .success = authorizeWindowResult(token, taskDeadline: taskDeadline,
+                                                 deadline: deadline) { return true }
+        return false
+    }
+    func authorizeWindowResult(_ token: UUID, taskDeadline: TimeInterval,
+                               deadline: TimeInterval) -> SystemUIWindowAuthorizationResult {
         failed = false
-        guard let (offered, context) = candidate, offered == token,
-              taskDeadline.isFinite, now.isFinite, now < taskDeadline,
-              current(context, deadline: deadline) else { return false }
+        guard taskDeadline.isFinite, deadline.isFinite else {
+            return .failure(SystemUIGrantFailure(stage: .authorize, reason: .unknown))
+        }
+        let bound = min(deadline, taskDeadline)
+        guard now.isFinite, deadline.isFinite, now < taskDeadline, now < deadline else {
+            return .failure(grantFailure(.authorize, .unknown, deadline: bound))
+        }
+        guard AXIsProcessTrusted() else {
+            return .failure(grantFailure(.authorize, .denied, deadline: bound))
+        }
+        guard let (offered, context) = candidate, offered == token else {
+            return .failure(grantFailure(.authorize, .stale, deadline: bound))
+        }
+        guard current(context, deadline: deadline) else {
+            return .failure(grantFailure(.authorize, .unknown, deadline: bound))
+        }
         // A changed document must not inherit the window's local confirmation.
-        guard let entries = tree(context.window, deadline: deadline),
-              sameDocument(context, entries: entries, deadline: deadline) else { return false }
+        guard let entries = tree(context.window, deadline: deadline) else {
+            return .failure(grantFailure(.authorize, .unknown, deadline: bound))
+        }
+        guard sameDocument(context, entries: entries, deadline: deadline) else {
+            return .failure(grantFailure(.authorize, .unknown, deadline: bound))
+        }
         candidate = nil; frames.removeAll(); latestObservation = nil
         guard publisher.advanceForAuthorization() else {
-            grant = nil; lastReason = "unsupported"; return false
+            grant = nil; lastReason = "unsupported"
+            return .failure(grantFailure(.authorize, .unsupported, deadline: bound))
         }
         grant = Grant(context: context, ref: UUID().uuidString.lowercased(),
                       expiry: min(now + 300, taskDeadline))
-        return true
+        return .success(())
     }
     private func sameDocument(_ context: Context, entries: [(AXUIElement, [AXUIElement])],
                               deadline: TimeInterval) -> Bool {
