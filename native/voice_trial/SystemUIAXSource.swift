@@ -17,6 +17,7 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
     }
     private struct Node {
         let native: AXUIElement
+        let rawRole: String
         let element: UIElement
         let actions: Set<String>
         let children: [AXUIElement]
@@ -235,13 +236,16 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
                !visibleChildren.allSatisfy({ entry in descendants.contains(where: { CFEqual(entry, $0) }) }) {
                 return nil
             }
-        default: role = .other; payload = .other
+        default:
+            guard let fallback = SystemUIBoundary.fallbackState(actions: actions,
+                enabled: enabled, visible: visible, focused: focused) else { return nil }
+            role = .other; payload = fallback.payload; support = fallback.support
         }
         guard !failed, let state = SystemUIState(enabled: enabled, visible: visible, focused: focused,
                                                 payload: payload, support: support),
               let element = UIElement(systemRef: UUID().uuidString.lowercased(), name: name,
                                       role: role, state: state) else { return nil }
-        return Node(native: item, element: element, actions: actions, children: descendants,
+        return Node(native: item, rawRole: nativeRole, element: element, actions: actions, children: descendants,
                     visibleChildren: visibleChildren)
     }
     private func capture(deadline: TimeInterval) -> Frame? {
@@ -273,7 +277,7 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
                                            focused: state.focused, payload: state.payload, support: state.support),
                let element = UIElement(systemRef: entry.element.ref, name: entry.element.name,
                                        role: entry.element.role, state: updated) {
-                nodes[index] = Node(native: entry.native, element: element, actions: entry.actions,
+                nodes[index] = Node(native: entry.native, rawRole: entry.rawRole, element: element, actions: entry.actions,
                                     children: entry.children, visibleChildren: entry.visibleChildren)
             }
         }
@@ -308,7 +312,8 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         fresh.nodes.first(where: { CFEqual($0.native, node.native) })
     }
     private func same(_ old: Node, _ new: Node) -> Bool {
-        old.element.name == new.element.name && old.element.role == new.element.role &&
+        SystemUIBoundary.sameRole(old.rawRole, new.rawRole) &&
+            old.element.name == new.element.name && old.element.role == new.element.role &&
             old.element.state == new.element.state && old.actions == new.actions
     }
     private func remap(_ action: SystemUIAction, to ref: String) -> SystemUIAction {
@@ -435,6 +440,9 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         let found = retained(goal, in: fresh)
         let target = action.flatMap { oldNode($0.targetRef, old) }
         let nextTarget = target.flatMap { retained($0, in: fresh) }
+        if let found, !SystemUIBoundary.sameRole(goal.rawRole, found.rawRole) { return nil }
+        if let target, let nextTarget,
+           !SystemUIBoundary.sameRole(target.rawRole, nextTarget.rawRole) { return nil }
         guard related(action, target: target, goal: goal, freshTarget: nextTarget,
                       freshGoal: found, phase: .verify) else { return nil }
         // A missing retained identity is meaningful only after the complete successful tree read.

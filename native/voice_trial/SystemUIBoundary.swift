@@ -2,6 +2,16 @@ import Foundation
 
 // Native policy is shared by the retained AX adapter and isolated regression checks.
 enum SystemUIBoundary {
+    static func fallbackState(actions: Set<String>, enabled: Bool,
+                              visible: Bool?, focused: Bool?) -> SystemUIState? {
+        let press = actions.contains("AXPress")
+        return SystemUIState(enabled: enabled, visible: visible, focused: focused,
+                             payload: press ? .pressable : .other,
+                             support: press ? [.press] : [])
+    }
+    static func sameRole(_ original: String, _ fresh: String) -> Bool {
+        original == fresh
+    }
     struct TextAccess {
         let writable: Bool
         let protected: Bool

@@ -44,7 +44,8 @@ struct UIElement: Equatable, Sendable {
               SystemUIValidation.text(name, limit: 256, bytes: 1024) else { return nil }
         switch (role, state.payload) {
         case (.button, .button), (.checkbox, .checkbox), (.textField, .text),
-             (.textArea, .text), (.scrollArea, .scroll), (.other, .other): break
+             (.textArea, .text), (.scrollArea, .scroll), (.other, .other),
+             (.other, .pressable): break
         default: return nil
         }
         self.ref = systemRef; self.name = name; self.role = role; self.state = .system(state)
