@@ -22,6 +22,7 @@ CI52270650840. В main прототип пока отсутствует. Эта 
 `tests/native/voice_trial/general_live_fixture.py` предоставляет
 `render(first: str, second: str, *, reverse: bool) -> tuple[str, str]`:
 HTML и JSON native-конфигурации. Это чистая функция без файлов и процессов.
+Некорректные подписи или reverse не bool дают ValueError, без raw input.
 
 CLI: `python3 .../general_live_fixture.py --first FIRST --second SECOND
 --output DIRECTORY [--reverse]`. DIRECTORY создаётся эксклюзивно и содержит
@@ -29,8 +30,9 @@ CLI: `python3 .../general_live_fixture.py --first FIRST --second SECOND
 записи не перезаписывает существующие данные; созданные этим вызовом файлы
 и пустой собственный каталог удаляются при неуспехе. Родитель каталога
 должен существовать. Нет запуска приложения, сети или фонового процесса.
-Успех — exit0 без stdout/stderr. Ошибка — exit2 с фиксированным сообщением
-без значений аргументов и сырых системных ошибок. CLI не пишет журнал.
+Успех — exit0 без stdout/stderr. Ошибка API/CLI/IO — exit2, stderr ровно
+`fixture_invalid_input\n`, stdout пуст. Нет значений аргументов и сырых
+системных ошибок. CLI не пишет журнал.
 
 Обе подписи очищаются от краевых пробелов; непустые, различны после
 Unicode casefold, не более64 Unicode code points и256UTF-8 bytes каждая.
@@ -46,7 +48,30 @@ CSP: default-src 'none'; form-action 'none'; base-uri 'none'. Reverse меняе
 соседний checkbox остаётся false. Реальная AX-семантика проверяется live.
 
 `tests/native/voice_trial/GeneralLiveFixture.swift` компилируется отдельно
-как минимальное AppKit-приложение. Единственный позиционный аргумент —
+как минимальное AppKit-приложение. Подготовка создаёт собственный `.app`
+bundle, а не только голый executable: `Contents/Info.plist` и
+`Contents/MacOS/SamanthaGeneralLiveFixture`. CFBundleIdentifier —
+`org.computer-use-agent.general-live-fixture`, CFBundleExecutable —
+`SamanthaGeneralLiveFixture`, CFBundleName — `Samantha General Live Fixture`,
+CFBundlePackageType — `APPL`. Эти значения отличаются от Саманты.
+Info.plist хранится как `GeneralLiveFixture.plist` рядом с fixture sources.
+
+`build-general-live-fixture.sh OUTPUT_APP` создаёт только новый собственный
+non-symlink `.app` внутри заранее выбранного staging/temp каталога.
+Existing OUTPUT_APP не заменяется. Компилирует config и AppKit entry,
+копирует статический plist и использует только явную ad hoc подпись
+`codesign --sign - --timestamp=none`, затем strict verify. Ни identity,
+keychain, ни установленное приложение не читаются и не меняются.
+Аргументы TRIAL_SIGNING_* не используются. По успеху exit0 без вывода;
+неуспех даёт exit2 и только `fixture_build_failed\n`, cleanup только
+созданного этим вызовом bundle. Shell wrapper вызывает минимальный
+`general_live_build.py`: fixed subprocess calls с отдельными timeout120s
+для compiler и15s для sign/verify; stdout/stderr команд не публикуются.
+Подготовительный runner дополнительно ограничивает весь builder180s;
+один outer timeout не заменяет отдельные budgets. Никаких запусков bundle.
+Готовый fixture имеет нормальную bundle identity для NSRunningApplication,
+но реальный SystemUIWindowOffer/AX не считается проверенным до live.
+Единственный позиционный аргумент —
 собственный `native.json`. Pure Foundation source
 `GeneralLiveFixtureConfig.swift` предоставляет
 `GeneralLiveFixtureConfig.parse(_ data: Data) throws -> Self` и
@@ -56,7 +81,8 @@ CSP: default-src 'none'; form-action 'none'; base-uri 'none'. Reverse меняе
 Проверки parser компилируются и выполняются отдельно без AppKit entry.
 До NSApplication читается только этот regular
 non-symlink файл, не более4096bytes, проверяются точные ключи/типы/границы.
-Некорректный ввод — exit2 с фиксированным сообщением, без создания окна.
+Некорректный ввод — exit2, stderr ровно `fixture_invalid_input\n`, stdout
+пуст, без создания окна.
 Native проверяет непустые bounded подписи; distinct casefold и канонизация
 выполняются генератором, единственным поддерживаемым производителем
 конфигурации стенда. Самостоятельно отредактированная конфигурация не даёт
@@ -141,7 +167,8 @@ humanGrant, grant→proposal, humanAction, dispatch→verify, speech→proposal.
 
 - AC-01: чистый renderer/эксклюзивный генератор создаёт два безопасных
   собственных стенда с новыми bounded labels, обратным порядком и соседями;
-  native fixture компилируется отдельно без изменения Саманты или prompt.
+  native fixture компилируется в отдельный ad hoc `.app` с собственной
+  bundle identity без изменения Саманты или prompt.
 - AC-02: сценарий связывает строгий голосовой ввод, window/provider grant,
   action confirmation, fresh effect и неизменность соседа на двух разных
   интерфейсах; до live результат не получает VERIFIED.
