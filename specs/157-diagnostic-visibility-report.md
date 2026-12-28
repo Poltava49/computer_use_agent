@@ -30,7 +30,11 @@ namespace после capture/cleanup; неизвестный тип станов
 отсутствие fsync родителя marker и раскрытие имени custom exception class.
 Исправлены только эти дефекты; CLI SIGINT/SIGTERM подключены к cancel flag
 с восстановлением handlers и существующим bounded owned cleanup.
-Повтор независимой matrix6/6 и privacy canary на итоговом SHA дал GREEN.
+Независимый итоговый отчёт подтвердил GREEN: исходные42 регрессии,
+matrix6/6, composition matrix18/18 и privacy canary на том же SHA.
+Composition matrix использует настоящие frozen capture/guard/cleanup;
+подменены только Popen runner/sampler, identity/children, clock и killpg.
+Реальных процессов эта matrix не создавала.
 
 ## Проверки и открытые критерии
 
@@ -38,17 +42,17 @@ namespace после capture/cleanup; неизвестный тип станов
 | --- | --- |
 | AC-01 | Frozen #153 и исходные39+3 сохранили SHA; продукт не менялся. Старые work/marker #154 не использованы. |
 | AC-02 | Независимый фактический Darwin placement RED сохранён до реализации. |
-| AC-03 | GREEN: shim quoting с пробелами/кавычкой, direct child0700, unsupported argv без каталогов, pin/unknown input без spawn. Полная независимая inode/race matrix открыта. |
-| AC-04 | 39+3 исходных регрессии GREEN без изменения файлов/ожиданий. Дополнительно новая композиция прошла полный fake success с настоящим frozen capture/guard/cleanup и fake OS/clock. Все observer rejection сочетания новой композиции ещё не доказаны. |
-| AC-05 | GREEN13 keys/saturation и независимый privacy canary. Полная matrix всех13 отказов и root fields остаётся открытой. |
+| AC-03 | GREEN: shim quoting с пробелами/кавычкой, direct child0700, unsupported argv без каталогов, pin/unknown input без spawn. Независимая matrix подтвердила отказ unknown file, symlink, SHA, inode и mode до marker/spawn. Реальные гонки Darwin не проверялись. |
+| AC-04 | 39+3 исходных регрессии GREEN без изменения файлов/ожиданий. Дополнительно новая композиция прошла полный fake success с настоящим frozen capture/guard/cleanup и fake OS/clock. Независимая composition matrix18 GREEN: initial None, root change, missing child, parent mismatch, outside work, not Mach-O и fresh guard rejection. |
+| AC-05 | GREEN13 keys/saturation и независимый privacy canary. Сериализация проверена независимым тестировщиком; observer rejection случаи включены в composition matrix. |
 | AC-06 | Fake actual-run success: 1 runner/1 sampler, проверенные runtime pins, stack SHA, chain checks и reap; внешние процессы заменены fakes. Реальный runtime открыт и запрещён без отдельного допуска. |
-| AC-07 | Frozen ownership/write42 GREEN; CLI cancellation/restoration и durable marker GREEN. Полная новая cancel/deadline/write/unknown/no-repeat matrix открыта. |
+| AC-07 | Frozen ownership/write42 GREEN; CLI cancellation/restoration и durable marker GREEN. Независимая composition matrix GREEN: cancel до marker/на poll/во время sample, deadline, sample timeout/spawn failure, empty stack, unknown cleanup, ENOSPC, ESRCH с bounded wait и marker no-repeat. Реальный cleanup остаётся OPEN. |
 | AC-08 | Частичный отчёт явно сохраняет открытые критерии; нет принятия MVP либо нового capture. |
 
 `make check` не запускался: продукт и его код не менялись, native действия
 на этом этапе запрещены. Проверки: pycompile, короткий shim smoke,
-неизменные42 fake регрессии, независимая matrix6, privacy canary и fake
-полный success. Ни fixture, ни sleep, ни sample реально не запускались.
+неизменные42 fake регрессии, независимые matrix6 и composition matrix18,
+privacy canary и fake полный success. Ни fixture, ни sleep, ни sample реально не запускались.
 
 ## Точные свидетельства
 
@@ -57,6 +61,11 @@ namespace после capture/cleanup; неизвестный тип станов
 
 | Файл | SHA-256 |
 | --- | --- |
+| cua157-independent-test-report.json | 7020d609ab2aafcb4965cd2caabdfb3155cba4055acdf811c9c0179e2ceb162b |
+| cua157-independent-composition-matrix.py | 7560194fa9fc7c0e94b3983f0b2e48bf5b8497634db80ad789184c33ec4cdf9f |
+| cua157-independent-composition-matrix.json | 98d24d2593ffe536019721802440489a738fc68f70cd6df3b3415435229e309e |
+| cua157-independent-39-green0da.log | 3a0c1507007cd53b4075aa413c89fa2b0ab8098c0dbf7a840de142e0025dd337 |
+| cua157-independent-3-green0da.log | 9964bf537d6e5392398a8570abd3a9d4963f72a10870e76d34e265b1ac800aa7 |
 | cua157-visibility.py | 0da24b6e76a548193aa10de93792a6942849eacf5db3dac154d6a9bd15a79f52 |
 | cua157-independent-placement-red.json | 0208cabff13008b42d07ca70483ae20d22aceca7ff119fb3533efe466d0cbb86 |
 | cua157-independent-new-tests.py | 556eddee19a651ad530ab70009a84f77936833bc27e45cb2460e163b276dc4df |
@@ -98,7 +107,9 @@ Staging совпадает с источником; staging никогда не 
 | inputs/sleep | c30e72b2e2d6a4eb32b6f38f07815346bc734d031d3c712d9123f28d8b237051 | 100976 | 0500 | 110543126 |
 | register.py | ab2a019110afbf3faf9561ab7557320fef2ffc8e4db82d61a18d8a5585ffb608 | 1304 | 0500 | 110543128 |
 
-Перед runtime нужны полное source review, закрытие открытых fake AC и
+Fake этап подтверждён независимым отчётом; это не подтверждает реальную
+Darwin visibility, cleanup или непустой реальный stack AC-06.
+Перед runtime нужны полное source review и
 отдельное независимое принятие точных script/manifest/shim/helper/fixture/
 interpreter/tests SHA. Затем отдельный явный допуск может разрешить ровно
 одну реальную пробу. Повтор при любом результате запрещён. Следующий
