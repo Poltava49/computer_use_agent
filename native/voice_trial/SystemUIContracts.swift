@@ -39,6 +39,7 @@ struct SystemUIState: Equatable, Sendable {
         case checkbox(checked: Bool)
         case text(writable: Bool, protected: Bool, value: String?)
         case scroll(vertical: Bool, horizontal: Bool)
+        case pressable
         case other
     }
     let enabled: Bool
@@ -52,6 +53,9 @@ struct SystemUIState: Equatable, Sendable {
         let possible: Set<UICapability>
         switch payload {
         case .button, .checkbox: possible = [.press]
+        case .pressable:
+            guard support.isSubset(of: [.press]) else { return nil }
+            possible = [.press]
         case .text(let writable, let protected, let value):
             guard !(protected && value != nil),
                   value.map({ SystemUIValidation.text($0) }) ?? true else { return nil }
@@ -69,6 +73,7 @@ struct SystemUIState: Equatable, Sendable {
         switch payload {
         case .button: return "button"; case .checkbox: return "checkbox"
         case .text: return "text"; case .scroll: return "scroll"; case .other: return "other"
+        case .pressable: return "pressable"
         }
     }
     var object: [String: Any] {
@@ -79,7 +84,7 @@ struct SystemUIState: Equatable, Sendable {
         case .text(let writable, let protected, let value):
             payload = ["writable": writable, "protected": protected, "value": value as Any? ?? NSNull()]
         case .scroll(let vertical, let horizontal): payload = ["vertical": vertical, "horizontal": horizontal]
-        case .other: payload = [:]
+        case .other, .pressable: payload = [:]
         }
         return ["kind": kind, "enabled": enabled, "visible": visible as Any? ?? NSNull(),
                 "focused": focused as Any? ?? NSNull(), "payload": payload]
@@ -255,6 +260,12 @@ struct SystemUIPlan: Equatable, Sendable {
               target.capabilities.contains(action.capability),
               let goal = observation.elements.first(where: { $0.ref == postcondition.targetRef }),
               postcondition.matches(goal) == false else { return false }
+        if case .pressable = state.payload {
+            switch postcondition {
+            case .visible, .absent: break
+            default: return false
+            }
+        }
         if case .scroll(_, let direction) = action {
             guard case .scroll(let vertical, let horizontal) = state.payload else { return false }
             return (direction == .up || direction == .down) ? vertical : horizontal
