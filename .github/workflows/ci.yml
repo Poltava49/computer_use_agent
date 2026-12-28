@@ -36,6 +36,7 @@ jobs:
       - run: sh tests/native/voice_trial/run-draft-checks.sh
       - run: sh tests/native/voice_trial/run-window-checks.sh
       - run: sh tests/native/voice_trial/run-fast-checks.sh
+      - run: sh tests/native/voice_trial/run-general-endpoint-checks.sh
       - run: sh tests/native/voice_trial/run-fast-auto-checks.sh
       - run: sh tests/native/voice_trial/run-resident-model-checks.sh
       - run: sh tests/native/voice_trial/run-resident-browser-checks.sh

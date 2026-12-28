@@ -267,7 +267,7 @@ final class TrialSpeech {
             log(.speechFirstPartial)
             loggedNonemptyPartial = true
         }
-        let fast = CommandLine.arguments.contains("--fast-response") &&
+        let fast = SpeechEnd.fastEndpoint(CommandLine.arguments) &&
             TrialPlan.request(text) != nil
         if fast { fastToken = token }
         scheduleEnd(id, token, after: fast ? 0.025 : pause.delay)
