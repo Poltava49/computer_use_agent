@@ -159,7 +159,9 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         guard let entries = tree(context.window, deadline: deadline),
               sameDocument(context, entries: entries, deadline: deadline) else { return false }
         candidate = nil; frames.removeAll(); latestObservation = nil
-        publisher.advanceForAuthorization()
+        guard publisher.advanceForAuthorization() else {
+            grant = nil; lastReason = "unsupported"; return false
+        }
         grant = Grant(context: context, ref: UUID().uuidString.lowercased(),
                       expiry: min(now + 300, taskDeadline))
         return true
