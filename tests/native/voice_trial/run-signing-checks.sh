@@ -62,7 +62,7 @@ case "$tool" in
         : >"$2"
         ;;
     codesign)
-        operation= label= keychain= deep= strict= prefix= last=
+        operation= label= keychain= deep= strict= prefix= last= targets=0
         while [ "$#" -gt 0 ]; do
             case "$1" in
                 --sign) operation=sign; shift; label=$1 ;;
@@ -70,13 +70,16 @@ case "$tool" in
                 --keychain) shift; keychain=$1 ;;
                 --deep) deep=1 ;;
                 --strict) strict=1 ;;
-                --extract-certificates) operation=extract; shift; prefix=$1 ;;
+                --extract-certificates=*) operation=extract; prefix=${1#*=} ;;
+                --extract-certificates) operation=extract; prefix=codesign ;;
+                --force|--display) ;;
                 -r*|--requirements*) exit 75 ;;
+                -*) exit 75 ;;
+                *) targets=$((targets + 1)); last=$1 ;;
             esac
-            last=$1
             shift
         done
-        [ "$last" = "$APP" ] || exit 76
+        [ "$targets" = 1 ] && [ "$last" = "$APP" ] || exit 76
         echo "${operation:-other}" >>"$TRACE"
         case "$operation" in
             sign)
@@ -92,7 +95,7 @@ case "$tool" in
                 [ "$mode" != verify ] || exit 81 ;;
             extract)
                 [ -n "$prefix" ] || exit 82
-                case "$prefix" in "$TMPDIR"/*) ;; *) exit 83 ;; esac
+                case "$prefix" in codesign|"$TMPDIR"/*) ;; *) exit 83 ;; esac
                 case "$mode" in
                     missing_leaf) exit 0 ;;
                     wrong_leaf|broken_tr) echo different >"${prefix}0" ;;
@@ -148,6 +151,28 @@ build() {
     fi
 }
 
+# The optional prefix is attached; a bare flag does not consume the next target.
+: >"$tmp/errors"
+: >"$tmp/trace"
+mock_extract() {
+    (cd "$project" && env -i PATH="$bin:/usr/bin:/bin" TRACE="$tmp/trace" \
+        APP="$app" TMPDIR="$tmp/public data" LEAF="$tmp/leaf" \
+        "$bin/codesign" --display "$@")
+}
+prefix="$tmp/public data/-leaf prefix=fixture"
+mock_extract "--extract-certificates=$prefix" "$app" || fail "attached extraction prefix rejected"
+cmp -s "$tmp/leaf" "${prefix}0" || fail "attached extraction prefix changed"
+rm "${prefix}0"
+if mock_extract --extract-certificates "$prefix" "$app"; then
+    fail "separated optional prefix accepted as a second target"
+else
+    test "$?" = 76 || fail "separated prefix failed for an unrelated reason"
+fi
+test ! -e "${prefix}0" && test ! -e "$project/codesign0" || fail "invalid target wrote a certificate"
+mock_extract --extract-certificates "$app" || fail "bare extraction flag rejected"
+cmp -s "$tmp/leaf" "$project/codesign0" || fail "bare extraction default prefix changed"
+rm "$project/codesign0"
+
 # Previously the missing mode silently selected ad hoc and replaced existing outputs.
 mkdir -p "$app/Contents"
 echo previous >"$app/Contents/Info.plist"
@@ -159,6 +184,7 @@ diff -r "$tmp/original" "$app" || fail "previous application changed"
 check_output() {
     if grep -Fq 'PRIVATE-LIST' "$tmp/errors" "$tmp/output"; then fail "identity list leaked"; fi
     [ -z "$(ls -A "$tmp/public data")" ] || fail "public data left behind"
+    test ! -e "$project/codesign0" || fail "default certificate output left behind"
 }
 reject_input() {
     if build "$@"; then fail "invalid input accepted"; fi
