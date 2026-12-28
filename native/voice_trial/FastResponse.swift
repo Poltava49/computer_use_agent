@@ -2,8 +2,13 @@ import Foundation
 import OSLog
 
 struct SpeechEnd {
+    static func fastEndpoint(_ arguments: [String]) -> Bool {
+        arguments.contains("--fast-response") ||
+            (arguments.count == 2 && !arguments[0].isEmpty && arguments[1] == "--computer-use")
+    }
+
     static func measures(_ arguments: [String]) -> Bool {
-        arguments.contains("--fast-response") || arguments.contains("--browser-trial")
+        fastEndpoint(arguments) || arguments.contains("--browser-trial")
     }
 
     private(set) var voiced: TimeInterval?
