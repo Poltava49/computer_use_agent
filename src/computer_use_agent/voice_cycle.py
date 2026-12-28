@@ -5,8 +5,8 @@
 import re
 from collections.abc import Callable
 
-_WAKE = re.compile(r"^\s*саманта(?=,|\s|$)")
-_COMMAND = re.compile(r"\s*саманта(?:,\s*|\s+)открой\s+safari\s*")
+_WAKE = re.compile(r"^\s*саманта(?=[,.:]|\s|$)")
+_COMMAND = re.compile(r"\s*саманта(?:[,.:]\s*|\s+)открой\s+safari\s*")
 _MAX_LENGTH = 256
 _DURATION = 30.0
 

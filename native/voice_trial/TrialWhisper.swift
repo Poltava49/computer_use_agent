@@ -30,6 +30,20 @@ final class TrialWhisper {
         return text
     }
 
+    static func arguments(modelPath: String, audioByteCount: Int) -> [String]? {
+        guard !modelPath.isEmpty, !modelPath.utf8.contains(0), audioByteCount >= 44 else {
+            return nil
+        }
+        let payload = audioByteCount - 44
+        // Divide before rounding so even a synthetic Int.max cannot overflow.
+        let blocks = payload / 640 + (payload % 640 == 0 ? 0 : 1)
+        let positions = min(1500, max(256, blocks + 32))
+        return [
+            "-m", modelPath, "-l", "ru", "--prompt", "Саманта", "-ac", String(positions),
+            "-bs", "1", "-bo", "1", "-nf", "-np", "-nt", "-t", "4", "-f", "-"
+        ]
+    }
+
     func start(_ audio: AVAudioPCMBuffer, deadline: TimeInterval, completion: @escaping (String?) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
         guard running == nil else { completion(nil); return }
@@ -51,7 +65,8 @@ final class TrialWhisper {
             let model = directory.appendingPathComponent("ggml-small.bin")
             guard FileManager.default.isReadableFile(atPath: model.path),
                   let data = TrialWAV.encode(audio), data.dropFirst(44).contains(where: { $0 != 0 }),
-                  ProcessInfo.processInfo.systemUptime < deadline else {
+                  ProcessInfo.processInfo.systemUptime < deadline,
+                  let arguments = Self.arguments(modelPath: model.path, audioByteCount: data.count) else {
                 finish(nil)
                 return
             }
@@ -65,12 +80,7 @@ final class TrialWhisper {
             process.currentDirectoryURL = directory
             process.executableURL = directory.appendingPathComponent("whisper-cli")
             process.environment = [:]
-            // 50 encoder positions per second. Keep the complete utterance plus padding.
-            let positions = min(1500, max(256, (data.count - 44 + 639) / 640 + 32))
-            process.arguments = [
-                "-m", model.path, "-l", "ru", "-otxt", "-ac", String(positions),
-                "-bs", "1", "-bo", "1", "-nf", "-np", "-nt", "-t", "4", "-f", "-"
-            ]
+            process.arguments = arguments
             process.standardInput = input
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice

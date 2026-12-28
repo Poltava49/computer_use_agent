@@ -19,6 +19,10 @@ enum TrialPlan: String {
 
     enum Rejection: Error { case wrongWake, missingRequest }
 
+    static func isWakeSeparator(_ character: Character) -> Bool {
+        character.isWhitespace || character == "," || character == "." || character == ":"
+    }
+
     static func entry(_ text: String) -> Result<String, Rejection> {
         guard text.utf8.count <= 4096, text.unicodeScalars.count <= 256 else {
             return .failure(.wrongWake)
@@ -28,7 +32,7 @@ enum TrialPlan: String {
         guard phrase.prefix(wake.count).lowercased() == wake else { return .failure(.wrongWake) }
         let suffix = phrase.dropFirst(wake.count)
         if suffix.isEmpty || suffix == "." { return .failure(.missingRequest) }
-        guard let separator = suffix.first, separator.isWhitespace || separator == "," else {
+        guard let separator = suffix.first, isWakeSeparator(separator) else {
             return .failure(.wrongWake)
         }
         let command = suffix.dropFirst().trimmingCharacters(in: .whitespacesAndNewlines)
