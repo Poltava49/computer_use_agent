@@ -27,6 +27,15 @@ labels, data4096/4097bytes, nonexistent/directory/symlink input. Error.invalid
 не содержит raw values. Native AppKit executable только компилируется;
 NSSearchField/AXSearchField не заменяются fabricated protected metadata.
 
+Fixture builder создаёт отдельный новый ad hoc app с dedicated bundle ID
+org.computer-use-agent.general-live-fixture, executable
+SamanthaGeneralLiveFixture, name Samantha General Live Fixture и type APPL.
+Проверяются plist/binary/strict ad hoc и timestampnone, без private key,
+TRIAL_SIGNING_* и установленной Саманты. Existing output/symlink сохраняется;
+compile/sign/verify failure очищает только own bundle. Renderer invalid
+вызывает ValueError; CLI/native stderr ровно fixture_invalid_input\n,
+builder stderr ровно fixture_build_failed\n, exit2 и пустой stdout.
+
 ## AC-02 — сквозная живая последовательность
 
 Ревью сценария: зафиксированы одни installed binary/prompt/source и CI;
@@ -54,6 +63,7 @@ unsupported; две положительные пробы не означают 
 `GeneralLiveFixtureConfigChecks.swift` и
 `run-general-live-fixture-checks.sh` в tests/native/voice_trial.
 Synthetic CLI runtime10s, pure config runtime10s, каждый compiler120s.
+Builder sign/verify15s каждый ограничены отдельно от компиляции.
 Только own-temp файлы. Compiled native app не запускается. Не используются
 Safari, Саманта, AX, микрофон, модель, private key или UI/network.
 
