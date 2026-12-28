@@ -37,6 +37,8 @@ CommandRunner = Callable[[list[str], float], subprocess.CompletedProcess[bytes]]
 class InjectedPort(InstallPort, Protocol):
     runner: CommandRunner
 
+    def _validate_normal(self, request: InstallRequest, deadline: float) -> None: ...
+
 
 def adapter_module() -> ModuleType:
     path = ROOT / "native/voice_trial/install_candidate.py"
@@ -425,3 +427,32 @@ def test_sign_failure_has_no_retry_or_raw_canary(
     assert len(observed) == 1
     assert not value.target.exists()
     assert not any("--sign" in args for args in calls)
+
+
+def test_normal_metadata_rejects_replaced_fifo_without_unbounded_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Reject a post-inventory FIFO before any potentially blocking plain read."""
+    _, value, port, calls, _ = prepared_port(tmp_path, monkeypatch)
+    metadata = value.candidate / "Contents/Info.plist"
+    metadata.unlink()
+    os.mkfifo(metadata)
+    original = Path.read_bytes
+    unsafe_reads = 0
+
+    def reject_unbounded_read(path: Path) -> bytes:
+        nonlocal unsafe_reads
+        if path == metadata:
+            unsafe_reads += 1
+            # Never open the FIFO in the test process; expose the unsafe seam.
+            raise AssertionError
+        return original(path)
+
+    monkeypatch.setattr(Path, "read_bytes", reject_unbounded_read)
+    with pytest.raises(InstallError):
+        # Inventory already passed; isolate its subsequent metadata read boundary.
+        port._validate_normal(value, DEADLINE)  # noqa: SLF001
+    assert unsafe_reads == 0
+    assert calls == []
+    assert not value.target.exists()
+    assert not value.attempt.exists()

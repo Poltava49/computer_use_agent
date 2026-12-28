@@ -451,7 +451,12 @@ class MacInstallPort:
 
     def _validate_normal(self, request: InstallRequest, deadline: float) -> None:
         metadata = plistlib.loads(
-            (request.candidate / "Contents/Info.plist").read_bytes()
+            _small_bytes(
+                request.candidate / "Contents/Info.plist",
+                MAX_OUTPUT,
+                deadline,
+                self.now,
+            )
         )
         if (
             not isinstance(metadata, dict)
