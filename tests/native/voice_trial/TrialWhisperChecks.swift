@@ -9,7 +9,7 @@ struct TrialWhisperChecks {
 
     // Re-enter this executable through the temporary whisper-cli symlink.
     private static func helper(_ args: [String]) throws {
-        precondition(Array(args.dropFirst(3)) == ["-l", "ru", "-otxt", "-ac", "1500", "-bs", "1", "-bo", "1", "-nf", "-np", "-nt", "-t", "4", "-f", "-"])
+        precondition(Array(args.dropFirst(3)) == ["-l", "ru", "--prompt", "Саманта", "-ac", "1500", "-bs", "1", "-bo", "1", "-nf", "-np", "-nt", "-t", "4", "-f", "-"])
         let mode = try String(contentsOfFile: args[2], encoding: .utf8)
         switch mode {
         case "exit":

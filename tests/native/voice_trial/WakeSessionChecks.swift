@@ -18,12 +18,14 @@ struct WakeSessionChecks {
         precondition(wake.partial("Саманта открой") && !wake.partial("Сверни Safari"))
         precondition(wake.partial("Саманта") && !wake.partial(""))
         for text in ["", "Саманта", "Саманта.", "Саманта, ...", "Samantha, открой",
-                     "Саманта. открой", "привет Саманта", "Самантаже, открой",
+                     "привет Саманта", "Самантаже, открой",
                      "Саманта " + String(repeating: "а", count: 249)] {
             precondition(!wake.accepts(text))
         }
         precondition(wake.accepts("Саманта " + String(repeating: "а", count: 248)))
         precondition(wake.accepts("САМАНТА, сверни окно"))
+        precondition(wake.accepts("Саманта. открой"))
+        precondition(wake.accepts("Саманта: открой"))
         precondition(!wake.advance(.silence, mode: 3, available: true))
         precondition(wake.mayReplay)
         for reason in [WakeSession.Outcome.ignored, .silence, .confirmed] {

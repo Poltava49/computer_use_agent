@@ -326,7 +326,9 @@ private func propose(_ action: SystemUIAction, _ condition: SystemUIPostconditio
         let bridge = ComputerUseCoordinator(controller: f.controller, indicator: { indicator = $0 },
             completed: { _ in }, rejected: { rejects += 1 })
         bridge.partial("Саманта открой новое"); precondition(indicator && f.store.observes == 0)
-        bridge.final("Samantha открой новое"); bridge.final("Саманта. открой новое")
-        precondition(rejects == 2 && f.store.observes == 0)
+        bridge.final("Samantha открой новое")
+        precondition(rejects == 1 && f.store.observes == 0)
+        precondition(TrialPlan.request("Саманта. открой новое") == "открой новое")
+        precondition(TrialPlan.request("Саманта: открой новое") == "открой новое")
     }
 }

@@ -99,7 +99,8 @@ final class Planner {
             }
         }
     }
-    precondition(TrialPlan.request("Саманта. сверни Safari") == nil)
+    precondition(TrialPlan.request("Саманта. сверни Safari") == "сверни Safari")
+    precondition(TrialPlan.request("Саманта: сверни Safari") == "сверни Safari")
     return ok
 }
 MainActor.assumeIsolated { exit(check() ? 0 : 1) }

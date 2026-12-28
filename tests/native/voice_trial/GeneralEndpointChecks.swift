@@ -78,9 +78,12 @@ func fast_browser(_ prompt: String, _ grammar: String) -> Int32 { fatalError("un
             check(!pause.consume(token, now: 6), "name one shot")
         }
         let wrong = ["", " \t\n", "\u{0001}", "Samantha открой", "Самантаже открой",
-                     "Ой, Саманта открой", "Саманта, ...", "Саманта. открой",
+                     "Ой, Саманта открой", "Саманта, ...",
                      "Саманта " + String(repeating: "а", count: 249)]
         for text in wrong { check(TrialPlan.request(text) == nil, "wrong/long request") }
+        for text in ["Саманта. открой", "Саманта: открой"] {
+            check(TrialPlan.request(text) == "открой", "agreed wake separator")
+        }
         var fallback = TrialPause()
         let first = fallback.armPartial(now: 0, partial: "Саманта, покажи отчёт")!
         var missing = SpeechEnd()

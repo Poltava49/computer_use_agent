@@ -28,7 +28,7 @@ struct WakeSession {
         let wake = "саманта"
         guard phrase.hasPrefix(wake), phrase.unicodeScalars.count <= 256 else { return false }
         guard let next = phrase.dropFirst(wake.count).first else { return true }
-        return next == "," || next.isWhitespace
+        return TrialPlan.isWakeSeparator(next)
     }
 
     func accepts(_ text: String) -> Bool {

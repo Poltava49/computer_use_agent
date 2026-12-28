@@ -18,7 +18,7 @@ struct TrialPause {
 
     mutating func arm(now: TimeInterval, partial: String = "") -> UUID {
         let word = partial.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        delay = ["саманта", "саманта,", "саманта."].contains(word) ? 5 : 1.5
+        delay = ["саманта", "саманта,", "саманта.", "саманта:"].contains(word) ? 5 : 1.5
         let token = UUID()
         current = token
         due = now + delay
