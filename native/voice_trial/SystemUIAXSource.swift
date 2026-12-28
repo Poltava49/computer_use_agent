@@ -31,7 +31,7 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
     private var candidate: (UUID, Context)?
     private var grant: Grant?
     private var frames: [String: Frame] = [:]
-    private var generation = 0
+    private var publisher = SystemUIObservationPublisher()!
     private var failed = false
     private(set) var latestObservation: SystemUIObservation?
     private(set) var lastReason = "unsupported"
@@ -159,7 +159,7 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         guard let entries = tree(context.window, deadline: deadline),
               sameDocument(context, entries: entries, deadline: deadline) else { return false }
         candidate = nil; frames.removeAll(); latestObservation = nil
-        generation += 1
+        publisher.advanceForAuthorization()
         grant = Grant(context: context, ref: UUID().uuidString.lowercased(),
                       expiry: min(now + 300, taskDeadline))
         return true
@@ -278,9 +278,9 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         let instant = now
         guard !failed, current(grant.context, deadline: deadline),
               let ui = UIObservation(systemSnapshotID: UUID().uuidString.lowercased(), elements: nodes.map(\.element)),
-              let observation = SystemUIObservation(ui: ui, contextRef: grant.ref, generation: generation,
-                                                     capturedAt: instant, expiresAt: min(instant + 2, grant.expiry)),
-              now < observation.expiresAt, now < deadline else { return reject("expired") }
+              let observation = publisher.make(ui: ui, contextRef: grant.ref,
+                  capturedAt: instant, expiresAt: min(instant + 2, grant.expiry),
+                  now: { self.now }, deadline: deadline) else { return reject("expired") }
         return Frame(observation: observation, nodes: nodes,
                      leaseDeadline: min(grant.expiry, instant + 60))
     }
@@ -461,6 +461,6 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
     }
     func revoke() {
         candidate = nil; grant = nil; frames.removeAll(); latestObservation = nil
-        generation += 1; lastReason = "cancelled"
+        publisher.advanceForRevocation(); lastReason = "cancelled"
     }
 }
