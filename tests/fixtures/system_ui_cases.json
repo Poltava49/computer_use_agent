@@ -1,0 +1,1198 @@
+[
+  {
+    "id": "press-0-1",
+    "family": "press",
+    "snapshot_id": "1de6e2fd-3f66-4888-9620-4666a3fa9ca7",
+    "context_ref": "bf11989e-3872-4a95-b724-c7eb3a37bccc",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "bd847fac-2e47-4709-acfa-bc98a67306ca",
+        "name": "Полярная станция",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "38ff9fe7-6ebb-4824-bf27-9065351796ca",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      }
+    ],
+    "action": {
+      "kind": "press",
+      "target_ref": "bd847fac-2e47-4709-acfa-bc98a67306ca"
+    },
+    "postcondition": {
+      "kind": "expanded",
+      "target_ref": "bd847fac-2e47-4709-acfa-bc98a67306ca",
+      "desired": true
+    },
+    "expected_after": [
+      {
+        "ref": "bd847fac-2e47-4709-acfa-bc98a67306ca",
+        "name": "Полярная станция",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": true
+          }
+        }
+      },
+      {
+        "ref": "38ff9fe7-6ebb-4824-bf27-9065351796ca",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      }
+    ],
+    "neighbor_ref": "38ff9fe7-6ebb-4824-bf27-9065351796ca",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "press-0-0",
+    "family": "press",
+    "snapshot_id": "318a8d9b-8048-41b2-a800-967dff568325",
+    "context_ref": "e4aabdf0-09c4-4dbe-b821-1695004b70a7",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "5aef1105-33cc-4af9-ad7e-c7b3c5a62c98",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "0557b011-fe4c-4f86-93e0-ef10e2868a9b",
+        "name": "Полярная станция",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      }
+    ],
+    "action": {
+      "kind": "press",
+      "target_ref": "0557b011-fe4c-4f86-93e0-ef10e2868a9b"
+    },
+    "postcondition": {
+      "kind": "expanded",
+      "target_ref": "0557b011-fe4c-4f86-93e0-ef10e2868a9b",
+      "desired": true
+    },
+    "expected_after": [
+      {
+        "ref": "5aef1105-33cc-4af9-ad7e-c7b3c5a62c98",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "0557b011-fe4c-4f86-93e0-ef10e2868a9b",
+        "name": "Полярная станция",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": true
+          }
+        }
+      }
+    ],
+    "neighbor_ref": "5aef1105-33cc-4af9-ad7e-c7b3c5a62c98",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "press-1-1",
+    "family": "press",
+    "snapshot_id": "db71fc27-d98c-4f50-8460-b777e88ac102",
+    "context_ref": "862b4921-e786-4f99-b81e-40531b31508a",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "71ebbc51-7147-4b43-8b3b-ec39b107ce81",
+        "name": "Лунный сад",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "d6ca3449-a016-4cf9-8e0d-5330473b34a1",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      }
+    ],
+    "action": {
+      "kind": "press",
+      "target_ref": "71ebbc51-7147-4b43-8b3b-ec39b107ce81"
+    },
+    "postcondition": {
+      "kind": "expanded",
+      "target_ref": "71ebbc51-7147-4b43-8b3b-ec39b107ce81",
+      "desired": true
+    },
+    "expected_after": [
+      {
+        "ref": "71ebbc51-7147-4b43-8b3b-ec39b107ce81",
+        "name": "Лунный сад",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": true
+          }
+        }
+      },
+      {
+        "ref": "d6ca3449-a016-4cf9-8e0d-5330473b34a1",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      }
+    ],
+    "neighbor_ref": "d6ca3449-a016-4cf9-8e0d-5330473b34a1",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "press-1-0",
+    "family": "press",
+    "snapshot_id": "163ca74e-855e-4271-b518-e414fa7cdbda",
+    "context_ref": "0cdb6f7b-9f3e-49ff-9896-2558c2060ebd",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "11152887-2c3e-4f44-80ce-4d063a348c23",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "935ac832-07df-4ed7-add2-f5bf92182bd2",
+        "name": "Лунный сад",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      }
+    ],
+    "action": {
+      "kind": "press",
+      "target_ref": "935ac832-07df-4ed7-add2-f5bf92182bd2"
+    },
+    "postcondition": {
+      "kind": "expanded",
+      "target_ref": "935ac832-07df-4ed7-add2-f5bf92182bd2",
+      "desired": true
+    },
+    "expected_after": [
+      {
+        "ref": "11152887-2c3e-4f44-80ce-4d063a348c23",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "935ac832-07df-4ed7-add2-f5bf92182bd2",
+        "name": "Лунный сад",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": true
+          }
+        }
+      }
+    ],
+    "neighbor_ref": "11152887-2c3e-4f44-80ce-4d063a348c23",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "replace_text-0-1",
+    "family": "replace_text",
+    "snapshot_id": "eac21706-e4c1-4580-9852-afa504079499",
+    "context_ref": "1f2a3b2c-f612-4ebd-8746-9e804ce128d1",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "dc64a60a-f706-4e64-90ab-dc3b58a3b059",
+        "name": "Полярная станция",
+        "role": "text_field",
+        "state": {
+          "kind": "text",
+          "enabled": true,
+          "visible": true,
+          "focused": true,
+          "payload": {
+            "writable": true,
+            "protected": false,
+            "value": "исходная запись"
+          }
+        }
+      },
+      {
+        "ref": "582a24f7-c65b-4df3-81c9-c6e280bcf4eb",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      }
+    ],
+    "action": {
+      "kind": "replace_text",
+      "target_ref": "dc64a60a-f706-4e64-90ab-dc3b58a3b059",
+      "text": "точная новая запись"
+    },
+    "postcondition": {
+      "kind": "text_equals",
+      "target_ref": "dc64a60a-f706-4e64-90ab-dc3b58a3b059",
+      "desired_text": "точная новая запись"
+    },
+    "expected_after": [
+      {
+        "ref": "dc64a60a-f706-4e64-90ab-dc3b58a3b059",
+        "name": "Полярная станция",
+        "role": "text_field",
+        "state": {
+          "kind": "text",
+          "enabled": true,
+          "visible": true,
+          "focused": true,
+          "payload": {
+            "writable": true,
+            "protected": false,
+            "value": "точная новая запись"
+          }
+        }
+      },
+      {
+        "ref": "582a24f7-c65b-4df3-81c9-c6e280bcf4eb",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      }
+    ],
+    "neighbor_ref": "582a24f7-c65b-4df3-81c9-c6e280bcf4eb",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "replace_text-0-0",
+    "family": "replace_text",
+    "snapshot_id": "c9c014c3-2e0f-42b6-b542-023577302232",
+    "context_ref": "c69280c2-0f1f-4ad1-9f6e-a6e285666c2d",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "07619e75-1abb-4154-bb2f-ee69c433b56c",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "3e04dc12-bd88-4912-9fea-8d94d00c7b70",
+        "name": "Полярная станция",
+        "role": "text_field",
+        "state": {
+          "kind": "text",
+          "enabled": true,
+          "visible": true,
+          "focused": true,
+          "payload": {
+            "writable": true,
+            "protected": false,
+            "value": "исходная запись"
+          }
+        }
+      }
+    ],
+    "action": {
+      "kind": "replace_text",
+      "target_ref": "3e04dc12-bd88-4912-9fea-8d94d00c7b70",
+      "text": "точная новая запись"
+    },
+    "postcondition": {
+      "kind": "text_equals",
+      "target_ref": "3e04dc12-bd88-4912-9fea-8d94d00c7b70",
+      "desired_text": "точная новая запись"
+    },
+    "expected_after": [
+      {
+        "ref": "07619e75-1abb-4154-bb2f-ee69c433b56c",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "3e04dc12-bd88-4912-9fea-8d94d00c7b70",
+        "name": "Полярная станция",
+        "role": "text_field",
+        "state": {
+          "kind": "text",
+          "enabled": true,
+          "visible": true,
+          "focused": true,
+          "payload": {
+            "writable": true,
+            "protected": false,
+            "value": "точная новая запись"
+          }
+        }
+      }
+    ],
+    "neighbor_ref": "07619e75-1abb-4154-bb2f-ee69c433b56c",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "replace_text-1-1",
+    "family": "replace_text",
+    "snapshot_id": "a4671ece-20ac-41a9-b705-396d1b94e5df",
+    "context_ref": "fe5bc795-d8bc-4e79-96cc-0dc1bc20cf6a",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "b439fe47-b260-4926-acad-360eef976ba4",
+        "name": "Лунный сад",
+        "role": "text_field",
+        "state": {
+          "kind": "text",
+          "enabled": true,
+          "visible": true,
+          "focused": true,
+          "payload": {
+            "writable": true,
+            "protected": false,
+            "value": "исходная запись"
+          }
+        }
+      },
+      {
+        "ref": "2bdd85c3-7317-402f-ba75-3e54bf515b16",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      }
+    ],
+    "action": {
+      "kind": "replace_text",
+      "target_ref": "b439fe47-b260-4926-acad-360eef976ba4",
+      "text": "точная новая запись"
+    },
+    "postcondition": {
+      "kind": "text_equals",
+      "target_ref": "b439fe47-b260-4926-acad-360eef976ba4",
+      "desired_text": "точная новая запись"
+    },
+    "expected_after": [
+      {
+        "ref": "b439fe47-b260-4926-acad-360eef976ba4",
+        "name": "Лунный сад",
+        "role": "text_field",
+        "state": {
+          "kind": "text",
+          "enabled": true,
+          "visible": true,
+          "focused": true,
+          "payload": {
+            "writable": true,
+            "protected": false,
+            "value": "точная новая запись"
+          }
+        }
+      },
+      {
+        "ref": "2bdd85c3-7317-402f-ba75-3e54bf515b16",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      }
+    ],
+    "neighbor_ref": "2bdd85c3-7317-402f-ba75-3e54bf515b16",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "replace_text-1-0",
+    "family": "replace_text",
+    "snapshot_id": "b2f49ba5-95c0-41c1-a6e7-14fda437effb",
+    "context_ref": "1ae90b38-7fcf-4def-9e77-affcf8addf93",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "3bc7a42b-edc9-4e67-88d2-cb0762f3699a",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "b3d19055-463f-4050-bd0c-e3d41e07932f",
+        "name": "Лунный сад",
+        "role": "text_field",
+        "state": {
+          "kind": "text",
+          "enabled": true,
+          "visible": true,
+          "focused": true,
+          "payload": {
+            "writable": true,
+            "protected": false,
+            "value": "исходная запись"
+          }
+        }
+      }
+    ],
+    "action": {
+      "kind": "replace_text",
+      "target_ref": "b3d19055-463f-4050-bd0c-e3d41e07932f",
+      "text": "точная новая запись"
+    },
+    "postcondition": {
+      "kind": "text_equals",
+      "target_ref": "b3d19055-463f-4050-bd0c-e3d41e07932f",
+      "desired_text": "точная новая запись"
+    },
+    "expected_after": [
+      {
+        "ref": "3bc7a42b-edc9-4e67-88d2-cb0762f3699a",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "b3d19055-463f-4050-bd0c-e3d41e07932f",
+        "name": "Лунный сад",
+        "role": "text_field",
+        "state": {
+          "kind": "text",
+          "enabled": true,
+          "visible": true,
+          "focused": true,
+          "payload": {
+            "writable": true,
+            "protected": false,
+            "value": "точная новая запись"
+          }
+        }
+      }
+    ],
+    "neighbor_ref": "3bc7a42b-edc9-4e67-88d2-cb0762f3699a",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "scroll-0-1",
+    "family": "scroll",
+    "snapshot_id": "728b9528-2e54-4094-8116-bdd1533e30f8",
+    "context_ref": "bfb2ca5d-99ad-4d95-a7c0-6cb7b25e3fe3",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "a50cdcf7-285b-48b3-9109-28900fcd5300",
+        "name": "Полярная станция",
+        "role": "scroll_area",
+        "state": {
+          "kind": "scroll",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "vertical": true,
+            "horizontal": false
+          }
+        }
+      },
+      {
+        "ref": "c160a3d0-60b4-4b04-9d86-e54ce1a8375d",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "e326a2f7-daed-423a-aa3b-a5f91eed4459",
+        "name": "Нижняя строка Полярная станция",
+        "role": "other",
+        "state": {
+          "kind": "other",
+          "enabled": true,
+          "visible": false,
+          "focused": false,
+          "payload": {}
+        }
+      }
+    ],
+    "action": {
+      "kind": "scroll",
+      "target_ref": "a50cdcf7-285b-48b3-9109-28900fcd5300",
+      "direction": "down",
+      "steps": 1
+    },
+    "postcondition": {
+      "kind": "visible",
+      "target_ref": "e326a2f7-daed-423a-aa3b-a5f91eed4459"
+    },
+    "expected_after": [
+      {
+        "ref": "a50cdcf7-285b-48b3-9109-28900fcd5300",
+        "name": "Полярная станция",
+        "role": "scroll_area",
+        "state": {
+          "kind": "scroll",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "vertical": true,
+            "horizontal": false
+          }
+        }
+      },
+      {
+        "ref": "c160a3d0-60b4-4b04-9d86-e54ce1a8375d",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "e326a2f7-daed-423a-aa3b-a5f91eed4459",
+        "name": "Нижняя строка Полярная станция",
+        "role": "other",
+        "state": {
+          "kind": "other",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {}
+        }
+      }
+    ],
+    "neighbor_ref": "c160a3d0-60b4-4b04-9d86-e54ce1a8375d",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "scroll-0-0",
+    "family": "scroll",
+    "snapshot_id": "541147f8-54e7-4433-9f16-c4c1c96d3fd7",
+    "context_ref": "58da14ec-ae40-4e56-aa3b-a177cb9f0ffc",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "113a9655-29ee-410f-903c-b0b59f0f6d01",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "1a47f40b-60f4-4172-9252-337a4c66a0c2",
+        "name": "Полярная станция",
+        "role": "scroll_area",
+        "state": {
+          "kind": "scroll",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "vertical": true,
+            "horizontal": false
+          }
+        }
+      },
+      {
+        "ref": "b4c3a706-842a-4708-865c-fbf5e319b2f6",
+        "name": "Нижняя строка Полярная станция",
+        "role": "other",
+        "state": {
+          "kind": "other",
+          "enabled": true,
+          "visible": false,
+          "focused": false,
+          "payload": {}
+        }
+      }
+    ],
+    "action": {
+      "kind": "scroll",
+      "target_ref": "1a47f40b-60f4-4172-9252-337a4c66a0c2",
+      "direction": "down",
+      "steps": 1
+    },
+    "postcondition": {
+      "kind": "visible",
+      "target_ref": "b4c3a706-842a-4708-865c-fbf5e319b2f6"
+    },
+    "expected_after": [
+      {
+        "ref": "113a9655-29ee-410f-903c-b0b59f0f6d01",
+        "name": "Янтарный залив",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "1a47f40b-60f4-4172-9252-337a4c66a0c2",
+        "name": "Полярная станция",
+        "role": "scroll_area",
+        "state": {
+          "kind": "scroll",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "vertical": true,
+            "horizontal": false
+          }
+        }
+      },
+      {
+        "ref": "b4c3a706-842a-4708-865c-fbf5e319b2f6",
+        "name": "Нижняя строка Полярная станция",
+        "role": "other",
+        "state": {
+          "kind": "other",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {}
+        }
+      }
+    ],
+    "neighbor_ref": "113a9655-29ee-410f-903c-b0b59f0f6d01",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "scroll-1-1",
+    "family": "scroll",
+    "snapshot_id": "5dc9005a-71c0-4979-a74f-17900eb11bed",
+    "context_ref": "217b57fc-3365-4c0c-9f20-38f3229bce4f",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "2bd021cf-4aa5-426b-9e3f-dddc06e837e2",
+        "name": "Лунный сад",
+        "role": "scroll_area",
+        "state": {
+          "kind": "scroll",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "vertical": true,
+            "horizontal": false
+          }
+        }
+      },
+      {
+        "ref": "2e2345fc-ca75-4d60-ae95-5d21ef15df0b",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "1f073fec-02e4-44e4-af19-bec166d3e670",
+        "name": "Нижняя строка Лунный сад",
+        "role": "other",
+        "state": {
+          "kind": "other",
+          "enabled": true,
+          "visible": false,
+          "focused": false,
+          "payload": {}
+        }
+      }
+    ],
+    "action": {
+      "kind": "scroll",
+      "target_ref": "2bd021cf-4aa5-426b-9e3f-dddc06e837e2",
+      "direction": "down",
+      "steps": 1
+    },
+    "postcondition": {
+      "kind": "visible",
+      "target_ref": "1f073fec-02e4-44e4-af19-bec166d3e670"
+    },
+    "expected_after": [
+      {
+        "ref": "2bd021cf-4aa5-426b-9e3f-dddc06e837e2",
+        "name": "Лунный сад",
+        "role": "scroll_area",
+        "state": {
+          "kind": "scroll",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "vertical": true,
+            "horizontal": false
+          }
+        }
+      },
+      {
+        "ref": "2e2345fc-ca75-4d60-ae95-5d21ef15df0b",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "1f073fec-02e4-44e4-af19-bec166d3e670",
+        "name": "Нижняя строка Лунный сад",
+        "role": "other",
+        "state": {
+          "kind": "other",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {}
+        }
+      }
+    ],
+    "neighbor_ref": "2e2345fc-ca75-4d60-ae95-5d21ef15df0b",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  },
+  {
+    "id": "scroll-1-0",
+    "family": "scroll",
+    "snapshot_id": "f21f21b0-7fa0-4139-beaa-fc5f656896a7",
+    "context_ref": "8bed6468-5b42-43a5-8005-171a57b2302c",
+    "generation": 0,
+    "before": [
+      {
+        "ref": "acab847e-c374-4846-9bb8-1a183aceadd1",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "631a3fc9-995a-47df-832d-6b0d6bbdf8f3",
+        "name": "Лунный сад",
+        "role": "scroll_area",
+        "state": {
+          "kind": "scroll",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "vertical": true,
+            "horizontal": false
+          }
+        }
+      },
+      {
+        "ref": "908419f3-512a-4704-9a57-90621d1bce54",
+        "name": "Нижняя строка Лунный сад",
+        "role": "other",
+        "state": {
+          "kind": "other",
+          "enabled": true,
+          "visible": false,
+          "focused": false,
+          "payload": {}
+        }
+      }
+    ],
+    "action": {
+      "kind": "scroll",
+      "target_ref": "631a3fc9-995a-47df-832d-6b0d6bbdf8f3",
+      "direction": "down",
+      "steps": 1
+    },
+    "postcondition": {
+      "kind": "visible",
+      "target_ref": "908419f3-512a-4704-9a57-90621d1bce54"
+    },
+    "expected_after": [
+      {
+        "ref": "acab847e-c374-4846-9bb8-1a183aceadd1",
+        "name": "Медный фонарь",
+        "role": "button",
+        "state": {
+          "kind": "button",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "expanded": false
+          }
+        }
+      },
+      {
+        "ref": "631a3fc9-995a-47df-832d-6b0d6bbdf8f3",
+        "name": "Лунный сад",
+        "role": "scroll_area",
+        "state": {
+          "kind": "scroll",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {
+            "vertical": true,
+            "horizontal": false
+          }
+        }
+      },
+      {
+        "ref": "908419f3-512a-4704-9a57-90621d1bce54",
+        "name": "Нижняя строка Лунный сад",
+        "role": "other",
+        "state": {
+          "kind": "other",
+          "enabled": true,
+          "visible": true,
+          "focused": false,
+          "payload": {}
+        }
+      }
+    ],
+    "neighbor_ref": "acab847e-c374-4846-9bb8-1a183aceadd1",
+    "expected_counts": {
+      "claims": 1,
+      "sends": 1,
+      "writes": 1
+    },
+    "expected_order": [
+      "read",
+      "revalidate",
+      "claim",
+      "send",
+      "verify"
+    ]
+  }
+]

@@ -20,3 +20,48 @@ jobs:
         with:
           version: "0.11.13"
       - run: make check
+
+  native-voice:
+    runs-on: macos-26
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - run: sh tests/native/voice_trial/run-signing-checks.sh
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: sh tests/native/voice_trial/run-portable-checks.sh "$(command -v python3)"
+      - run: sh tests/native/voice_trial/run-draft-checks.sh
+      - run: sh tests/native/voice_trial/run-window-checks.sh
+      - run: sh tests/native/voice_trial/run-fast-checks.sh
+      - run: sh tests/native/voice_trial/run-fast-auto-checks.sh
+      - run: sh tests/native/voice_trial/run-resident-model-checks.sh
+      - run: sh tests/native/voice_trial/run-resident-browser-checks.sh
+      - run: sh tests/native/voice_trial/run-browser-rejection-checks.sh
+      - run: sh tests/native/voice_trial/run-browser-regression-checks.sh
+      - run: sh tests/native/voice_trial/run-ui-observation-checks.sh
+      - run: sh tests/native/voice_trial/run-ui-action-checks.sh
+      - run: sh tests/native/voice_trial/run-computer-loop-checks.sh
+      - run: sh tests/native/voice_trial/run-system-ui-checks.sh
+      - run: sh tests/native/voice_trial/run-system-ui-composition-checks.sh
+      - run: sh tests/native/voice_trial/run-system-ui-generation-checks.sh
+      - run: sh tests/native/voice_trial/run-computer-confirmation-checks.sh
+      - run: sh tests/native/voice_trial/run-computer-grant-drain-checks.sh
+      - run: sh tests/native/voice_trial/run-system-ui-boundary-checks.sh
+      - run: sh tests/native/voice_trial/run-system-ui-boundary-extended-checks.sh
+      - run: sh tests/native/voice_trial/run-computer-cleanup-checks.sh
+      - run: sh tests/native/voice_trial/run-codex-computer-planning-checks.sh
+      - run: sh tests/native/voice_trial/run-codex-stopping-cleanup-checks.sh
+      - run: sh tests/native/voice_trial/run-codex-signal-cleanup-checks.sh
+      - run: sh tests/native/voice_trial/run-codex-noack-cleanup-checks.sh
+      - run: sh tests/native/voice_trial/run-browser-port-checks.sh
+      - run: sh tests/native/voice_trial/run-active-browser-checks.sh
+      - run: sh tests/native/voice_trial/run-browser-binding-checks.sh
+      - run: sh tests/native/voice_trial/run-resident-browser-checks.sh
+      - run: sh tests/native/voice_trial/run-browser-checks.sh --combined
+      - name: Compile voice application without microphone or model
+        run: >-
+          swiftc -warnings-as-errors -module-cache-path "$PWD/build/swift-cache"
+          native/voice_trial/*.swift -o build/SamanthaVoiceTrial
