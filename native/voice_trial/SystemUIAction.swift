@@ -52,34 +52,71 @@ final class SystemUIExecutor: SystemUIExecutionPort {
         return !locked && !revoking && !working && instant.isFinite &&
             deadline.isFinite && instant < deadline
     }
+    private func grantFailure(_ stage: SystemUIGrantStage, deadline: TimeInterval,
+                              taskDeadline: TimeInterval? = nil) -> SystemUIGrantFailure? {
+        let instant = now()
+        guard instant.isFinite, deadline.isFinite,
+              taskDeadline.map({ $0.isFinite }) ?? true else {
+            return SystemUIGrantFailure(stage: stage, reason: .unknown)
+        }
+        if instant >= deadline || taskDeadline.map({ instant >= $0 }) == true {
+            return SystemUIGrantFailure(stage: stage, reason: .expired)
+        }
+        if locked || revoking || working || gate != nil {
+            return SystemUIGrantFailure(stage: stage, reason: .busy)
+        }
+        return nil
+    }
     func offerWindow(deadline: TimeInterval) async -> SystemUIWindowOffer? {
-        guard ready(deadline), gate == nil,
-              let owner = source as? any SystemUIAuthorizationSource else { return nil }
+        try? await offerWindowResult(deadline: deadline).get()
+    }
+    func offerWindowResult(deadline: TimeInterval) async -> SystemUIWindowOfferResult {
+        if let failure = grantFailure(.offer, deadline: deadline) { return .failure(failure) }
+        guard let owner = source as? any SystemUIAuthorizationSource else {
+            return .failure(SystemUIGrantFailure(stage: .offer, reason: .unknown))
+        }
         working = true
         let token = generation
-        let offer: SystemUIWindowOffer? = await withCheckedContinuation { continuation in
-            worker.async { continuation.resume(returning: owner.offerWindow(deadline: deadline)) }
+        let result: SystemUIWindowOfferResult = await withCheckedContinuation { continuation in
+            worker.async { continuation.resume(returning: owner.offerWindowResult(deadline: deadline)) }
         }
         working = false
-        guard generation == token, !revoking, now().isFinite, now() < deadline else { return nil }
-        return offer
+        guard generation == token else {
+            return .failure(SystemUIGrantFailure(stage: .offer, reason: .cancelled))
+        }
+        if let failure = grantFailure(.offer, deadline: deadline) { return .failure(failure) }
+        return result.mapError { $0.normalized(for: .offer) }
     }
     func authorizeWindow(_ token: UUID, taskDeadline: TimeInterval,
                          deadline: TimeInterval) async -> Bool {
-        guard ready(deadline), gate == nil, taskDeadline.isFinite, now() < taskDeadline,
-              let owner = source as? any SystemUIAuthorizationSource else { return false }
+        if case .success = await authorizeWindowResult(token, taskDeadline: taskDeadline,
+                                                       deadline: deadline) { return true }
+        return false
+    }
+    func authorizeWindowResult(_ token: UUID, taskDeadline: TimeInterval,
+                               deadline: TimeInterval) async -> SystemUIWindowAuthorizationResult {
+        if let failure = grantFailure(.authorize, deadline: deadline, taskDeadline: taskDeadline) {
+            return .failure(failure)
+        }
+        guard let owner = source as? any SystemUIAuthorizationSource else {
+            return .failure(SystemUIGrantFailure(stage: .authorize, reason: .unknown))
+        }
         working = true
         let version = generation
-        let accepted: Bool = await withCheckedContinuation { continuation in
+        let result: SystemUIWindowAuthorizationResult = await withCheckedContinuation { continuation in
             worker.async {
-                continuation.resume(returning: owner.authorizeWindow(token, taskDeadline: taskDeadline,
-                                                                       deadline: deadline))
+                continuation.resume(returning: owner.authorizeWindowResult(token,
+                    taskDeadline: taskDeadline, deadline: deadline))
             }
         }
         working = false
-        guard generation == version, !revoking, now().isFinite,
-              now() < deadline, now() < taskDeadline else { return false }
-        return accepted
+        guard generation == version else {
+            return .failure(SystemUIGrantFailure(stage: .authorize, reason: .cancelled))
+        }
+        if let failure = grantFailure(.authorize, deadline: deadline, taskDeadline: taskDeadline) {
+            return .failure(failure)
+        }
+        return result.mapError { $0.normalized(for: .authorize) }
     }
     func observe(deadline: TimeInterval) async -> SystemUIObservation? {
         guard ready(deadline), gate == nil else { return nil }
@@ -197,4 +234,21 @@ protocol SystemUIAuthorizationSource: SystemUISource {
     func offerWindow(deadline: TimeInterval) -> SystemUIWindowOffer?
     func authorizeWindow(_ token: UUID, taskDeadline: TimeInterval,
                          deadline: TimeInterval) -> Bool
+    func offerWindowResult(deadline: TimeInterval) -> SystemUIWindowOfferResult
+    func authorizeWindowResult(_ token: UUID, taskDeadline: TimeInterval,
+                               deadline: TimeInterval) -> SystemUIWindowAuthorizationResult
+}
+
+extension SystemUIAuthorizationSource {
+    func offerWindowResult(deadline: TimeInterval) -> SystemUIWindowOfferResult {
+        guard let offer = offerWindow(deadline: deadline) else {
+            return .failure(SystemUIGrantFailure(stage: .offer, reason: .unknown))
+        }
+        return .success(offer)
+    }
+    func authorizeWindowResult(_ token: UUID, taskDeadline: TimeInterval,
+                               deadline: TimeInterval) -> SystemUIWindowAuthorizationResult {
+        authorizeWindow(token, taskDeadline: taskDeadline, deadline: deadline)
+            ? .success(()) : .failure(SystemUIGrantFailure(stage: .authorize, reason: .unknown))
+    }
 }

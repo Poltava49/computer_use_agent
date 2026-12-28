@@ -4,8 +4,24 @@ import Foundation
 protocol ComputerWindowGrantPort: AnyObject {
     func offerWindow(deadline: TimeInterval) async -> SystemUIWindowOffer?
     func authorizeWindow(_ token: UUID, taskDeadline: TimeInterval, deadline: TimeInterval) async -> Bool
+    func offerWindowResult(deadline: TimeInterval) async -> SystemUIWindowOfferResult
+    func authorizeWindowResult(_ token: UUID, taskDeadline: TimeInterval,
+                               deadline: TimeInterval) async -> SystemUIWindowAuthorizationResult
     func cancel()
     func revoke() async
+}
+extension ComputerWindowGrantPort {
+    func offerWindowResult(deadline: TimeInterval) async -> SystemUIWindowOfferResult {
+        guard let offer = await offerWindow(deadline: deadline) else {
+            return .failure(SystemUIGrantFailure(stage: .offer, reason: .unknown))
+        }
+        return .success(offer)
+    }
+    func authorizeWindowResult(_ token: UUID, taskDeadline: TimeInterval,
+                               deadline: TimeInterval) async -> SystemUIWindowAuthorizationResult {
+        await authorizeWindow(token, taskDeadline: taskDeadline, deadline: deadline)
+            ? .success(()) : .failure(SystemUIGrantFailure(stage: .authorize, reason: .unknown))
+    }
 }
 extension SystemUIExecutor: ComputerWindowGrantPort {}
 
@@ -41,6 +57,8 @@ final class ComputerUseOwner {
     private var running = false
     private var startedController = false
     private var cleaning = false
+    private var cleanupMessage = "Остановлено."
+    private let diagnostic: (TrialLog.Event, Int?) -> Void
     var busy: Bool { running || cleaning || controller.busy }
 
     static func compose(execution: any SystemUIExecutionPort,
@@ -48,7 +66,10 @@ final class ComputerUseOwner {
                         planner: any ComputerPlanningPort,
                         presenter: any ComputerUsePresenting,
                         now: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
-                        scheduler: (any ComputerDeadlineScheduling)? = nil) -> ComputerUseOwner {
+                        scheduler: (any ComputerDeadlineScheduling)? = nil,
+                        diagnostic: @escaping (TrialLog.Event, Int?) -> Void = {
+                            TrialLog.record($0, code: $1)
+                        }) -> ComputerUseOwner {
         let authorization = Authorization()
         let clock = scheduler ?? ComputerDeadlineScheduler(now: now)
         let controller = VoiceComputerController(port: execution, planner: planner,
@@ -57,13 +78,15 @@ final class ComputerUseOwner {
                 let instant = now(); return instant.isFinite && instant < deadline
             }, now: now, scheduler: clock)
         return ComputerUseOwner(grant: grant, presenter: presenter, controller: controller,
-            authorization: authorization, now: now, scheduler: clock)
+            authorization: authorization, now: now, scheduler: clock, diagnostic: diagnostic)
     }
     private init(grant: any ComputerWindowGrantPort, presenter: any ComputerUsePresenting,
                  controller: VoiceComputerController, authorization: Authorization,
-                 now: @escaping () -> TimeInterval, scheduler: any ComputerDeadlineScheduling) {
+                 now: @escaping () -> TimeInterval, scheduler: any ComputerDeadlineScheduling,
+                 diagnostic: @escaping (TrialLog.Event, Int?) -> Void) {
         self.grant = grant; self.presenter = presenter; self.controller = controller
         self.authorization = authorization; self.now = now; self.scheduler = scheduler
+        self.diagnostic = diagnostic
         coordinator = ComputerUseCoordinator(controller: controller,
             indicator: { [weak self] addressed in
                 self?.presenter.status(addressed ? "Слушаю поручение…" : "Ожидаю «Саманта».")
@@ -73,8 +96,11 @@ final class ComputerUseOwner {
     func partial(_ text: String) { if !busy { coordinator.partial(text) } }
     func final(_ text: String) {
         guard !busy else { return }
-        guard case .success = TrialPlan.entry(text) else {
-            presenter.status("Начните с отдельного слова «Саманта» и произнесите поручение.")
+        switch TrialPlan.entry(text) {
+        case .success: break
+        case .failure(let rejection):
+            diagnostic(rejection == .wrongWake ? .wrongWake : .missingRequest, nil)
+            presenter.status(ComputerPresentationText.wakeRejection(rejection))
             return
         }
         let instant = now()
@@ -86,8 +112,17 @@ final class ComputerUseOwner {
             self.stop()
         }
         Task {
-            let offer = await grant.offerWindow(deadline: min(instant + 3, deadline))
-            guard valid(id, deadline), let offer else { await abandon(id); return }
+            let offered = await grant.offerWindowResult(deadline: min(instant + 3, deadline))
+            guard generation == id, running else { return }
+            guard valid(id, deadline) else {
+                await abandon(id, failure: SystemUIGrantFailure(stage: .offer, reason: now().isFinite ? .expired : .unknown)); return
+            }
+            let offer: SystemUIWindowOffer
+            switch offered {
+            case .success(let value): offer = value
+            case .failure(let failure):
+                await abandon(id, failure: failure.normalized(for: .offer)); return
+            }
             let token: UUID? = await withCheckedContinuation { continuation in
                 var replied = false
                 let reply: @MainActor (UUID?) -> Void = { [weak self] value in
@@ -98,9 +133,15 @@ final class ComputerUseOwner {
                 presenter.consent(offer, deadline: deadline, completion: reply)
             }
             guard valid(id, deadline), token == offer.token else { await abandon(id); return }
-            let authorized = await grant.authorizeWindow(offer.token, taskDeadline: deadline,
+            let authorized = await grant.authorizeWindowResult(offer.token, taskDeadline: deadline,
                 deadline: min(now() + 3, deadline))
-            guard valid(id, deadline), authorized else { await abandon(id); return }
+            guard generation == id, running else { return }
+            guard valid(id, deadline) else {
+                await abandon(id, failure: SystemUIGrantFailure(stage: .authorize, reason: now().isFinite ? .expired : .unknown)); return
+            }
+            if case .failure(let failure) = authorized {
+                await abandon(id, failure: failure.normalized(for: .authorize)); return
+            }
             authorization.deadline = deadline; startedController = true
             coordinator.final(text, deadline: deadline)
         }
@@ -108,11 +149,15 @@ final class ComputerUseOwner {
     private func valid(_ id: UUID, _ deadline: TimeInterval) -> Bool {
         generation == id && running && now().isFinite && now() < deadline
     }
-    private func abandon(_ id: UUID) async {
+    private func abandon(_ id: UUID, failure: SystemUIGrantFailure? = nil) async {
         guard generation == id else { return }
         generation = UUID(); authorization.deadline = nil
         pendingConsent?(nil); presenter.cancel(); grant.cancel(); timer?.cancel()
-        cleanGrant("Команда не запущена. Доступ не подтверждён.")
+        if let failure {
+            diagnostic(failure.stage == .offer ? .generalOfferFailed : .generalAuthorizeFailed,
+                       failure.code)
+            cleanGrant(ComputerPresentationText.grantFailure(failure))
+        } else { cleanGrant("Команда не запущена. Доступ не подтверждён.") }
     }
     func stop() {
         generation = UUID(); authorization.deadline = nil; timer?.cancel()
@@ -122,13 +167,14 @@ final class ComputerUseOwner {
         else { cleanGrant("Остановлено.") }
     }
     private func cleanGrant(_ message: String) {
+        cleanupMessage = message
         guard !cleaning else { return }
         cleaning = true; grant.cancel()
         Task {
             await grant.revoke()
             // No new command can start while this single cleanup owns the grant.
             running = false; cleaning = false; startedController = false
-            presenter.status(message)
+            presenter.status(cleanupMessage)
         }
     }
     private func completed(_ result: ComputerTaskResult) {

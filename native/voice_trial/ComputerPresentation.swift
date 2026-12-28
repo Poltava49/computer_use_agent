@@ -2,6 +2,27 @@ import Foundation
 
 @MainActor
 enum ComputerPresentationText {
+    static func grantFailure(_ failure: SystemUIGrantFailure) -> String {
+        let prefix = failure.stage == .offer ? "Выбор окна: " : "Допуск окна: "
+        let message: String
+        switch failure.reason {
+        case .denied:
+            message = "Разрешите Саманте «Универсальный доступ» в настройках macOS."
+        case .stale: message = "Окно изменилось. Повторите команду для нужного окна."
+        case .unsupported: message = "Это окно пока не поддерживается."
+        case .expired: message = "Время ожидания доступа истекло."
+        case .cancelled: message = "Остановлено."
+        case .busy: message = "Дождитесь завершения предыдущей операции."
+        case .unknown: message = "Не удалось проверить доступ к окну. Причина неизвестна."
+        }
+        return prefix + message
+    }
+    static func wakeRejection(_ rejection: TrialPlan.Rejection) -> String {
+        switch rejection {
+        case .wrongWake: return "Начните с отдельного слова «Саманта»."
+        case .missingRequest: return "После «Саманта» произнесите поручение."
+        }
+    }
     static func grant(_ offer: SystemUIWindowOffer) -> String {
         "Приложение: \(offer.application)\nОкно: \(offer.title)\n\nПоручение и разрешённые данные интерфейса будут переданы OpenAI через Codex по текущему входу ChatGPT. Доступ только для этой команды, до 60 секунд."
     }

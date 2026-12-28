@@ -3,6 +3,8 @@ import OSLog
 
 enum TrialLog {
     enum Event: String {
+        case generalOfferFailed = "general_offer_failed"
+        case generalAuthorizeFailed = "general_authorize_failed"
         case appStarted = "app_started"
         case appReady = "app_ready"
         case windowVerified = "window_verified"
