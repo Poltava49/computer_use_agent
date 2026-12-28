@@ -17,6 +17,12 @@ symlink в компонентах/дереве, не regular file, bounds4096ent
 Ожидание: rejected до sign/swap, old и соседние файлы неизменны. Реальный
 build остаётся отдельной подготовительной проверкой, fake build не PASS.
 
+Source и authority roots различаются в own-temp tests. Fake git runner
+возвращает canonical common-dir/git-dir/backlink relation; source HEAD/native
+берутся из source worktree, keychain только из проверенной shared authority.
+Неверная связь, source-local подмена keychain, override/search/copy и GIT_*
+injection не принимаются. Tests не читают реальную keychain или Git secrets.
+
 ## AC-02 — подпись и границы команд
 
 Synthetic adapter tests подменяют только собственный command runner.

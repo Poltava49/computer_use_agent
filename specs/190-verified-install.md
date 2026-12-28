@@ -152,3 +152,29 @@ mtime; любые symlink/special files отвергаются, absence возв
 Digest алгоритм одинаков для request/copy/precommit/postcheck.
 Actual macOS helper проверяется только на своих temp bundles; Linux unit
 не подставляет реальный syscall и не обращается к Applications/keychain.
+
+## Source root и существующая authority
+
+`MacInstallPort.project_root` — source root текущей worktree, не primary
+checkout. CLI получает его только из собственного `__file__`:
+`Path(__file__).resolve().parents[2]`. HEAD, native/resources, candidate
+containment и manifest source binding проверяются по этой worktree.
+
+Authority root для существующего keychain определяется отдельно read-only
+`git -C SOURCE rev-parse --path-format=absolute --git-common-dir`.
+Command использует absolute `/usr/bin/git`; execute не принимает git/keychain
+path от пользователя. Результат — существующий canonical directory `.git`;
+его parent — primary authority root. Дополнительно absolute `--git-dir`
+должен совпадать с common dir либо быть его собственным worktrees child;
+для linked worktree gitdir backlink обязан указывать на SOURCE/.git.
+Неверная/недоступная связь отказывает, без поиска других root или keychain.
+Не доверять унаследованным GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR overrides.
+
+Единственный keychain path: AUTHORITY/.local/signing/SamanthaDev.keychain-db.
+В текущем проекте authority — /Users/trofimchukden/Desktop/computer_use_agent,
+source — artifacts/worktrees/190-verified-install этого проекта. Не копировать
+и не создавать keychain в worktree; отсутствие exact keychain — отказ.
+Tests моделируют разные own-temp source/authority roots через fake runner
+и проверяют, что source HEAD/native читаются в source, sign --keychain
+указывает только на authority. Existing primary checkout без native не
+используется как source. Constructor API/AC остаются прежними.
