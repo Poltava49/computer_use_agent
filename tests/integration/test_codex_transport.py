@@ -2,11 +2,12 @@
 """Independent fake-only checks; never starts the real Codex."""
 
 import json
+import runpy
 import sys
 import tempfile
 import unittest
 from pathlib import Path
-from typing import Never
+from typing import Never, Protocol, cast
 
 import pytest
 
@@ -21,6 +22,19 @@ FINAL = {
     "generation": 1,
     "decision": {"kind": "clarify", "question": "Какой элемент?"},
 }
+
+
+class _SignalTrace(Protocol):
+    @property
+    def records(self) -> list[dict[str, str | int | None]]: ...
+
+    def __call__(self, pid: int, sig: int) -> None: ...
+
+
+def _cleanup_trace() -> _SignalTrace:
+    helper = Path(__file__).parents[1] / "manual" / "cleanup_signal_trace.py"
+    factory = runpy.run_path(str(helper))["CleanupSignalTrace"]
+    return cast("_SignalTrace", factory())
 
 
 def lines(*events: object) -> bytes:
@@ -197,12 +211,13 @@ def test_descendant_pipe_deadline(tmp_path: Path) -> None:
             "timeout_ms": 1000,
         }
     )
-    result = ct.run_codex(request, codex=script)
+    trace = _cleanup_trace()
+    result = ct.run_codex(request, codex=script, signal_group=trace)
     assert result["status"] == "failed"
     assert result["reason"] == "deadline"
     diagnostics = result["diagnostics"]
     assert isinstance(diagnostics, dict)
-    assert diagnostics["cleanup_failed"] is False
+    assert diagnostics["cleanup_failed"] is False, trace.records
 
 
 def test_stdout_and_stderr_total_limit(tmp_path: Path) -> None:
