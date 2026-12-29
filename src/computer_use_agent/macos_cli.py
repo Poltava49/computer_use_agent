@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Never
 from uuid import uuid4
 
-from computer_use_agent.lifecycle import ShutdownError, supervise
+from computer_use_agent.lifecycle import ShutdownError, cleanup_scope, supervise
 from computer_use_agent.macos import MacSession, Selection, _worker
 from computer_use_agent.mcp_stdio import serve
 
@@ -35,7 +35,9 @@ async def launch(executable: Path, state_file: Path | None = None) -> None:
 
     from computer_use_agent.macos_native import NativeBridge  # noqa: PLC0415 -- lazy OS bridge.
 
-    with tempfile.TemporaryDirectory(prefix="cua-test-") as directory:
+    temporary = tempfile.TemporaryDirectory(prefix="cua-test-")
+    try:
+        directory = temporary.name
         state = state_file if state_file is not None else Path(directory) / "state.json"
         if state.exists():
             raise OSError
@@ -64,21 +66,25 @@ async def launch(executable: Path, state_file: Path | None = None) -> None:
             selected = Selection(child, bridges[0], consent=True)
             await serve(MacSession(selected).session)
         finally:
-            if selected is not None:
-                selected.revoke()
+            with cleanup_scope():
+                if selected is not None:
+                    selected.revoke()
 
-            def cleanup() -> None:
-                try:
-                    _stop(child)
-                finally:
-                    if bridges:
-                        if selected is None:
-                            bridges[0].close()
-                        else:
-                            with selected.lock:
+                def cleanup() -> None:
+                    try:
+                        _stop(child)
+                    finally:
+                        if bridges:
+                            if selected is None:
                                 bridges[0].close()
+                            else:
+                                with selected.lock:
+                                    bridges[0].close()
 
-            await _worker(cleanup)
+                await _worker(cleanup)
+    finally:
+        with cleanup_scope():
+            temporary.cleanup()
 
 
 class _Arguments(argparse.ArgumentParser):
