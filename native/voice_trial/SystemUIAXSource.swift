@@ -331,10 +331,12 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         var rawActions: CFArray?
         guard budget(item, deadline) else { return nil }
         let actionStatus = AXUIElementCopyActionNames(item, &rawActions)
-        guard actionStatus == .success || actionStatus == .notImplemented else {
+        let actionsKnown = !(nativeRole == kAXSplitterRole && actionStatus == .failure)
+        guard !actionsKnown || actionStatus == .success || actionStatus == .notImplemented else {
             note(.nodeActions, .axError, code: actionStatus); return nil
         }
-        let actions = Set(rawActions as? [String] ?? [])
+        // A structural splitter can retain readable state without granting action rights.
+        let actions = actionsKnown ? Set(rawActions as? [String] ?? []) : []
         let role: UIRole
         let payload: SystemUIState.Payload
         var support: Set<UICapability> = []
@@ -388,7 +390,8 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
             role = .other; payload = fallback.payload; support = fallback.support
         }
         guard !failed, let state = SystemUIState(enabled: enabled, visible: visible, focused: focused,
-                                                payload: payload, support: support),
+                                                payload: payload, support: support,
+                                                actionsKnown: actionsKnown),
               let element = UIElement(systemRef: UUID().uuidString.lowercased(), name: name,
                                       role: role, state: state) else {
             note(.nodeState, .invalidMetadata); return nil
@@ -424,7 +427,8 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
                case .scroll = parentState.payload,
                let updated = SystemUIState(enabled: state.enabled,
                                            visible: visible.contains(where: { CFEqual($0, entry.native) }),
-                                           focused: state.focused, payload: state.payload, support: state.support),
+                                           focused: state.focused, payload: state.payload, support: state.support,
+                                           actionsKnown: state.actionsKnown),
                let element = UIElement(systemRef: entry.element.ref, name: entry.element.name,
                                        role: entry.element.role, state: updated) {
                 nodes[index] = Node(native: entry.native, rawRole: entry.rawRole, element: element, actions: entry.actions,
