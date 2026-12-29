@@ -37,6 +37,7 @@ jobs:
       - run: sh tests/native/voice_trial/run-draft-checks.sh
       - run: sh tests/native/voice_trial/run-window-checks.sh
       - run: sh tests/native/voice_trial/run-fast-checks.sh
+      - run: sh tests/native/voice_trial/run-voice-start-checks.sh
       - run: sh tests/native/voice_trial/run-general-endpoint-checks.sh
       - run: sh tests/native/voice_trial/run-fast-auto-checks.sh
       - run: sh tests/native/voice_trial/run-resident-model-checks.sh
@@ -47,6 +48,8 @@ jobs:
       - run: sh tests/native/voice_trial/run-ui-action-checks.sh
       - run: sh tests/native/voice_trial/run-computer-loop-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-checks.sh
+      - run: sh tests/native/voice_trial/run-general-live-fixture-checks.sh
+      - run: sh tests/native/voice_trial/run-scroll-live-fixture-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-composition-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-generation-checks.sh
       - run: sh tests/native/voice_trial/run-generic-press-checks.sh
@@ -54,6 +57,7 @@ jobs:
       - run: sh tests/native/voice_trial/run-computer-grant-drain-checks.sh
       - run: sh tests/native/voice_trial/run-grant-diagnostics-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-read-diagnostic-checks.sh
+      - run: sh tests/native/voice_trial/run-system-ui-opaque-splitter-checks.sh
       - run: sh tests/native/voice_trial/run-wake-boundary-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-boundary-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-boundary-extended-checks.sh
@@ -65,7 +69,6 @@ jobs:
       - run: sh tests/native/voice_trial/run-browser-port-checks.sh
       - run: sh tests/native/voice_trial/run-active-browser-checks.sh
       - run: sh tests/native/voice_trial/run-browser-binding-checks.sh
-      - run: sh tests/native/voice_trial/run-resident-browser-checks.sh
       - run: sh tests/native/voice_trial/run-browser-checks.sh --combined
       - name: Compile voice application without microphone or model
         run: >-

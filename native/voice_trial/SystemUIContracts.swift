@@ -47,9 +47,11 @@ struct SystemUIState: Equatable, Sendable {
     let focused: Bool?
     let payload: Payload
     let support: Set<UICapability>
+    let actionsKnown: Bool
 
     init?(enabled: Bool, visible: Bool? = nil, focused: Bool? = nil,
-          payload: Payload, support: Set<UICapability> = []) {
+          payload: Payload, support: Set<UICapability> = [], actionsKnown: Bool = true) {
+        guard actionsKnown || (payload == .other && support.isEmpty) else { return nil }
         let possible: Set<UICapability>
         switch payload {
         case .button, .checkbox: possible = [.press]
@@ -67,8 +69,9 @@ struct SystemUIState: Equatable, Sendable {
         guard support.isSubset(of: possible.union([.key])) else { return nil }
         self.enabled = enabled; self.visible = visible; self.focused = focused
         self.payload = payload; self.support = support
+        self.actionsKnown = actionsKnown
     }
-    var capabilities: Set<UICapability> { enabled ? support : [] }
+    var capabilities: Set<UICapability> { enabled && actionsKnown ? support : [] }
     var kind: String {
         switch payload {
         case .button: return "button"; case .checkbox: return "checkbox"
@@ -86,8 +89,11 @@ struct SystemUIState: Equatable, Sendable {
         case .scroll(let vertical, let horizontal): payload = ["vertical": vertical, "horizontal": horizontal]
         case .other, .pressable: payload = [:]
         }
-        return ["kind": kind, "enabled": enabled, "visible": visible as Any? ?? NSNull(),
-                "focused": focused as Any? ?? NSNull(), "payload": payload]
+        var object: [String: Any] = ["kind": kind, "enabled": enabled,
+            "visible": visible as Any? ?? NSNull(),
+            "focused": focused as Any? ?? NSNull(), "payload": payload]
+        if !actionsKnown { object["actions_known"] = false }
+        return object
     }
 }
 
