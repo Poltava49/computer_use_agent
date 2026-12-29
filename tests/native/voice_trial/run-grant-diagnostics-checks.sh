@@ -10,7 +10,7 @@ import tempfile
 root=Path.cwd()
 src=root/'native/voice_trial'
 cache=root/'build/grant-diagnostics-cache';cache.mkdir(parents=True,exist_ok=True)
-names='BrowserAction SystemUIBoundary BrowserObservation SystemUIContracts BrowserPlanner BrowserDiagnostic TrialPlanner TrialPlan DraftPlan WindowAction SystemUIAction ComputerPlanning VoiceComputerController ComputerUseCoordinator ComputerUseOwner ComputerPresentation TrialLog'.split()
+names='BrowserAction SystemUIBoundary BrowserObservation SystemUIContracts BrowserPlanner BrowserDiagnostic TrialPlanner TrialPlan DraftPlan WindowAction SystemUIAction ComputerPlanning VoiceComputerController ComputerUseCoordinator ComputerUseOwner ComputerPresentation VoiceLatency TrialLog'.split()
 files=[str(src/(n+'.swift')) for n in names]
 typed=src/'SystemUIGrantResult.swift'
 if typed.exists(): files.append(str(typed))
