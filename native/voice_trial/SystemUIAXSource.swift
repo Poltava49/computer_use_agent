@@ -34,6 +34,51 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
     private var frames: [String: Frame] = [:]
     private var publisher = SystemUIObservationPublisher()!
     private var failed = false
+    private var readOperation: SystemUIReadDiagnostic.Operation?
+    private var firstReadFailure: SystemUIReadDiagnostic?
+
+    private func note(_ stage: SystemUIReadDiagnostic.Stage,
+                      _ reason: SystemUIReadDiagnostic.Reason = .unavailable,
+                      code: AXError? = nil,
+                      attribute: SystemUIReadDiagnostic.Attribute? = nil,
+                      nodes: Int? = nil, depth: Int? = nil, count: Int? = nil) {
+        guard let operation = readOperation, firstReadFailure == nil else { return }
+        firstReadFailure = SystemUIReadDiagnostic(operation: operation, stage: stage,
+            reason: reason, axCode: code?.rawValue, attribute: attribute,
+            nodes: nodes, depth: depth, count: count)
+    }
+    private func traced<T>(_ operation: SystemUIReadDiagnostic.Operation,
+                           _ body: () -> T?) -> T? {
+        readOperation = operation; firstReadFailure = nil
+        defer { readOperation = nil; firstReadFailure = nil }
+        let result = body()
+        if case .none = result {
+            let diagnostic = firstReadFailure ?? SystemUIReadDiagnostic(
+                operation: operation, stage: .context, reason: .unavailable)
+            TrialLog.systemUIReadFailed(diagnostic)
+        }
+        return result
+    }
+    private func diagnosticAttribute(_ key: String) -> SystemUIReadDiagnostic.Attribute {
+        switch key {
+        case kAXFocusedWindowAttribute: return .focusedWindow
+        case kAXRoleAttribute: return .role
+        case kAXTitleAttribute: return .title
+        case kAXDescriptionAttribute: return .description
+        case kAXEnabledAttribute: return .enabled
+        case "AXVisible": return .visible
+        case kAXFocusedAttribute: return .focused
+        case kAXExpandedAttribute: return .expanded
+        case kAXValueAttribute: return .value
+        case kAXSubroleAttribute: return .subrole
+        case "AXProtectedContent": return .protectedContent
+        case kAXURLAttribute: return .url
+        case kAXDocumentAttribute: return .document
+        case kAXChildrenAttribute: return .children
+        case "AXVisibleChildren": return .visibleChildren
+        default: return .other
+        }
+    }
     private(set) var latestObservation: SystemUIObservation?
     private(set) var lastReason = "unsupported"
     private var now: TimeInterval { clock() }
@@ -45,10 +90,13 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
     private func budget(_ item: AXUIElement, _ deadline: TimeInterval) -> Bool {
         let instant = now
         guard instant.isFinite, deadline.isFinite, instant < deadline else {
-            failed = true; lastReason = "expired"; return false
+            failed = true; lastReason = "expired"; note(.attribute, .expired); return false
         }
-        guard AXUIElementSetMessagingTimeout(item, Float(min(0.2, deadline - instant))) == .success
-        else { failed = true; lastReason = "unsupported"; return false }
+        let status = AXUIElementSetMessagingTimeout(item, Float(min(0.2, deadline - instant)))
+        guard status == .success else {
+            failed = true; lastReason = "unsupported"
+            note(.attribute, .axError, code: status); return false
+        }
         return true
     }
     private func value(_ item: AXUIElement, _ key: String, _ deadline: TimeInterval) -> CFTypeRef? {
@@ -58,10 +106,14 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         guard status == .success else {
             if status != .attributeUnsupported && status != .noValue {
                 failed = true; lastReason = "unsupported"
+                note(.attribute, .axError, code: status, attribute: diagnosticAttribute(key))
             }
             return nil
         }
-        guard now < deadline else { failed = true; lastReason = "expired"; return nil }
+        guard now < deadline else {
+            failed = true; lastReason = "expired"
+            note(.attribute, .expired, attribute: diagnosticAttribute(key)); return nil
+        }
         return raw
     }
     private func ax(_ raw: CFTypeRef?) -> AXUIElement? {
@@ -76,29 +128,55 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
                           deadline: TimeInterval, optional: Bool = false) -> [AXUIElement]? {
         guard budget(item, deadline) else { return nil }
         var names: CFArray?
-        guard AXUIElementCopyAttributeNames(item, &names) == .success,
-              let attributes = names as? [String] else { failed = true; return nil }
+        let namesStatus = AXUIElementCopyAttributeNames(item, &names)
+        guard namesStatus == .success else {
+            failed = true; note(.treeRead, .axError, code: namesStatus); return nil
+        }
+        guard let attributes = names as? [String] else {
+            failed = true; note(.treeRead, .invalidType); return nil
+        }
         guard attributes.contains(key) else { return optional ? nil : [] }
         var count: CFIndex = 0
-        guard budget(item, deadline),
-              AXUIElementGetAttributeValueCount(item, key as CFString, &count) == .success,
-              count >= 0, count <= 512 else { failed = true; return nil }
+        guard budget(item, deadline) else { failed = true; return nil }
+        let countStatus = AXUIElementGetAttributeValueCount(item, key as CFString, &count)
+        guard countStatus == .success else {
+            failed = true; note(.treeRead, .axError, code: countStatus,
+                                attribute: diagnosticAttribute(key)); return nil
+        }
+        guard count >= 0, count <= 512 else {
+            failed = true; note(.treeLimit, .limit, count: count); return nil
+        }
         if count == 0 { return [] }
         var raw: CFArray?
-        guard budget(item, deadline),
-              AXUIElementCopyAttributeValues(item, key as CFString, 0, count, &raw) == .success,
-              let entries = raw as? [CFTypeRef], entries.count == count,
-              now < deadline else { failed = true; return nil }
+        guard budget(item, deadline) else { failed = true; return nil }
+        let valuesStatus = AXUIElementCopyAttributeValues(item, key as CFString, 0, count, &raw)
+        guard valuesStatus == .success else {
+            failed = true; note(.treeRead, .axError, code: valuesStatus,
+                                attribute: diagnosticAttribute(key)); return nil
+        }
+        guard let entries = raw as? [CFTypeRef], entries.count == count,
+              now < deadline else {
+            failed = true; note(.treeRead, .invalidMetadata, count: count); return nil
+        }
         let result = entries.compactMap(ax)
-        guard result.count == count else { failed = true; return nil }
+        guard result.count == count else {
+            failed = true; note(.treeRead, .invalidType, count: count); return nil
+        }
         return result
     }
     private func tree(_ root: AXUIElement, deadline: TimeInterval) -> [(AXUIElement, [AXUIElement])]? {
         var seen = [AXUIElement](), result = [(AXUIElement, [AXUIElement])]()
         var pending: [(AXUIElement, Int)] = [(root, 0)]
         while let (item, depth) = pending.popLast() {
-            guard depth <= 12, seen.count < 512, !seen.contains(where: { CFEqual($0, item) }),
-                  let descendants = children(item, deadline: deadline), !failed else { return nil }
+            guard depth <= 12, seen.count < 512 else {
+                note(.treeLimit, .limit, nodes: seen.count, depth: depth); return nil
+            }
+            guard !seen.contains(where: { CFEqual($0, item) }) else {
+                note(.treeLimit, .duplicate, nodes: seen.count, depth: depth); return nil
+            }
+            guard let descendants = children(item, deadline: deadline), !failed else {
+                note(.treeRead, nodes: seen.count, depth: depth); return nil
+            }
             seen.append(item); result.append((item, descendants))
             pending.append(contentsOf: descendants.reversed().map { ($0, depth + 1) })
         }
@@ -241,7 +319,9 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
     }
     private func node(_ item: AXUIElement, descendants: [AXUIElement],
                       deadline: TimeInterval) -> Node? {
-        guard let nativeRole = value(item, kAXRoleAttribute, deadline) as? String else { return nil }
+        guard let nativeRole = value(item, kAXRoleAttribute, deadline) as? String else {
+            note(.nodeRole, .missingValue); return nil
+        }
         let title = value(item, kAXTitleAttribute, deadline) as? String
         let name = title.flatMap { $0.isEmpty ? nil : $0 } ??
             (value(item, kAXDescriptionAttribute, deadline) as? String ?? "")
@@ -251,7 +331,9 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         var rawActions: CFArray?
         guard budget(item, deadline) else { return nil }
         let actionStatus = AXUIElementCopyActionNames(item, &rawActions)
-        guard actionStatus == .success || actionStatus == .notImplemented else { return nil }
+        guard actionStatus == .success || actionStatus == .notImplemented else {
+            note(.nodeActions, .axError, code: actionStatus); return nil
+        }
         let actions = Set(rawActions as? [String] ?? [])
         let role: UIRole
         let payload: SystemUIState.Payload
@@ -268,7 +350,7 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
             let number = raw as? NSNumber
             guard let checked = boolean(raw) ?? number.flatMap({
                 $0.doubleValue == 0 ? false : ($0.doubleValue == 1 ? true : nil)
-            }) else { return nil }
+            }) else { note(.checkbox, .invalidMetadata); return nil }
             payload = .checkbox(checked: checked)
             if actions.contains(kAXPressAction) { support.insert(.press) }
         case kAXTextFieldRole, kAXTextAreaRole, "AXSecureTextField":
@@ -278,7 +360,9 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
             var settable = DarwinBoolean(false)
             guard budget(item, deadline) else { return nil }
             let setter = AXUIElementIsAttributeSettable(item, kAXValueAttribute as CFString, &settable)
-            guard setter == .success || setter == .attributeUnsupported else { return nil }
+            guard setter == .success || setter == .attributeUnsupported else {
+                note(.text, .axError, code: setter); return nil
+            }
             let access = SystemUIBoundary.text(role: nativeRole, subrole: subrole,
                 protection: protection, metadataValid: !failed,
                 settable: setter == .success && settable.boolValue,
@@ -294,17 +378,21 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
             visibleChildren = children(item, key: "AXVisibleChildren", deadline: deadline, optional: true)
             if let visibleChildren,
                !visibleChildren.allSatisfy({ entry in descendants.contains(where: { CFEqual(entry, $0) }) }) {
-                return nil
+                note(.scroll, .invalidMetadata); return nil
             }
         default:
             guard let fallback = SystemUIBoundary.fallbackState(actions: actions,
-                enabled: enabled, visible: visible, focused: focused) else { return nil }
+                enabled: enabled, visible: visible, focused: focused) else {
+                note(.nodeState, .invalidMetadata); return nil
+            }
             role = .other; payload = fallback.payload; support = fallback.support
         }
         guard !failed, let state = SystemUIState(enabled: enabled, visible: visible, focused: focused,
                                                 payload: payload, support: support),
               let element = UIElement(systemRef: UUID().uuidString.lowercased(), name: name,
-                                      role: role, state: state) else { return nil }
+                                      role: role, state: state) else {
+            note(.nodeState, .invalidMetadata); return nil
+        }
         return Node(native: item, rawRole: nativeRole, element: element, actions: actions, children: descendants,
                     visibleChildren: visibleChildren)
     }
@@ -315,12 +403,12 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
               sameDocument(grant.context, entries: entries, deadline: deadline) else {
             if lastReason != "denied" { lastReason = "target_changed" }
             self.grant = nil; frames.removeAll(); latestObservation = nil
-            return nil
+            note(.context); return nil
         }
         var nodes = [Node]()
         for (item, descendants) in entries {
             guard let entry = node(item, descendants: descendants, deadline: min(deadline, grant.expiry))
-            else { return reject("unsupported") }
+            else { note(.nodeState, .invalidMetadata); return reject("unsupported") }
             nodes.append(entry)
         }
         // Membership proves only an immediate child's visibility in the scroll viewport.
@@ -328,7 +416,9 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
             let entry = nodes[index]
             guard case .system(let state) = entry.element.state, state.visible == nil else { continue }
             let parents = nodes.filter { $0.children.contains(where: { CFEqual($0, entry.native) }) }
-            guard parents.count <= 1 else { return reject("unsupported") }
+            guard parents.count <= 1 else {
+                note(.parents, .invalidMetadata, count: parents.count); return reject("unsupported")
+            }
             if let parent = parents.first, let visible = parent.visibleChildren,
                case .system(let parentState) = parent.element.state,
                case .scroll = parentState.payload,
@@ -346,7 +436,9 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
               let ui = UIObservation(systemSnapshotID: UUID().uuidString.lowercased(), elements: nodes.map(\.element)),
               let observation = publisher.make(ui: ui, contextRef: grant.ref,
                   capturedAt: instant, expiresAt: min(instant + 2, grant.expiry),
-                  now: { self.now }, deadline: deadline) else { return reject("expired") }
+                  now: { self.now }, deadline: deadline) else {
+            note(.publish); return reject("expired")
+        }
         return Frame(observation: observation, nodes: nodes,
                      leaseDeadline: min(grant.expiry, instant + 60))
     }
@@ -356,8 +448,10 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
         latestObservation = frame.observation
     }
     func observe(deadline: TimeInterval) -> SystemUIObservation? {
-        guard let frame = capture(deadline: deadline) else { return nil }
-        frames.removeAll(); publish(frame); return frame.observation
+        traced(.observe) {
+            guard let frame = capture(deadline: deadline) else { return nil }
+            frames.removeAll(); publish(frame); return frame.observation
+        }
     }
     private func lease(_ observation: SystemUIObservation) -> Frame? {
         guard let frame = frames[observation.snapshotID], frame.observation == observation,
@@ -495,16 +589,23 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
     }
     private func check(_ condition: SystemUIPostcondition, old: Frame,
                        action: SystemUIAction? = nil, deadline: TimeInterval) -> Bool? {
-        guard lease(old.observation) != nil, let goal = oldNode(condition.targetRef, old),
-              let fresh = capture(deadline: deadline) else { return nil }
+        guard lease(old.observation) != nil else { note(.lease); return nil }
+        guard let goal = oldNode(condition.targetRef, old) else { note(.goal); return nil }
+        guard let fresh = capture(deadline: deadline) else { note(.context); return nil }
         let found = retained(goal, in: fresh)
         let target = action.flatMap { oldNode($0.targetRef, old) }
         let nextTarget = target.flatMap { retained($0, in: fresh) }
-        if let found, !SystemUIBoundary.sameRole(goal.rawRole, found.rawRole) { return nil }
+        if let found, !SystemUIBoundary.sameRole(goal.rawRole, found.rawRole) {
+            note(.roleRelation, .invalidMetadata); return nil
+        }
         if let target, let nextTarget,
-           !SystemUIBoundary.sameRole(target.rawRole, nextTarget.rawRole) { return nil }
+           !SystemUIBoundary.sameRole(target.rawRole, nextTarget.rawRole) {
+            note(.roleRelation, .invalidMetadata); return nil
+        }
         guard related(action, target: target, goal: goal, freshTarget: nextTarget,
-                      freshGoal: found, phase: .verify) else { return nil }
+                      freshGoal: found, phase: .verify) else {
+            note(.roleRelation, .invalidMetadata); return nil
+        }
         // A missing retained identity is meaningful only after the complete successful tree read.
         let result = condition.matches(found.map { item in
             UIElement(systemRef: goal.element.ref, name: item.element.name,
@@ -513,6 +614,7 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
                 return state
             }())!
         })
+        if result == nil { note(.postcondition) }
         publish(fresh)
         if result != true { lastReason = "mismatch" }
         return result
@@ -526,8 +628,11 @@ final class SystemUIAXSource: SystemUIAuthorizationSource, @unchecked Sendable {
     }
     func verify(_ condition: SystemUIPostcondition, from: SystemUIObservation,
                 deadline: TimeInterval) -> Bool? {
-        guard let old = lease(from), condition.valid else { return nil }
-        return check(condition, old: old, deadline: deadline)
+        traced(.verify) {
+            guard let old = lease(from) else { note(.lease); return nil }
+            guard condition.valid else { note(.goal, .invalidMetadata); return nil }
+            return check(condition, old: old, deadline: deadline)
+        }
     }
     func revoke() {
         candidate = nil; grant = nil; frames.removeAll(); latestObservation = nil
