@@ -10,7 +10,7 @@ swiftc -warnings-as-errors -module-cache-path "$PWD/build/system-cache" \
     "$src/BrowserDiagnostic.swift" "$src/TrialPlanner.swift" "$src/TrialPlan.swift" \
     "$src/DraftPlan.swift" "$src/WindowAction.swift" "$src/SystemUIGrantResult.swift" "$src/SystemUIAction.swift" \
     "$src/ComputerPlanning.swift" "$src/VoiceComputerController.swift" \
-    "$src/ComputerUseCoordinator.swift" "$src/TrialLog.swift" "$src/ComputerUseOwner.swift" \
+    "$src/ComputerUseCoordinator.swift" "$src/VoiceLatency.swift" "$src/TrialLog.swift" "$src/ComputerUseOwner.swift" \
     "$src/ComputerPresentation.swift" "$src/ComputerConfirmationView.swift" \
     tests/native/voice_trial/ComputerConfirmationChecks.swift \
     -o "$tmp/checks"
