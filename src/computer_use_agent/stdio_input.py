@@ -7,13 +7,16 @@ import os
 import stat
 import sys
 from collections.abc import AsyncIterator, Callable
-from contextlib import asynccontextmanager
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from pathlib import Path
+from types import TracebackType
 from typing import IO, TYPE_CHECKING, cast
 
 from anyio.streams.memory import MemoryObjectReceiveStream, MemoryObjectSendStream
 from mcp.server.stdio import stdio_server as sdk_stdio_server
 from mcp.shared.message import SessionMessage
+
+from computer_use_agent.lifecycle import cleanup_scope, cleanup_step
 
 if TYPE_CHECKING:
     import anyio
@@ -138,19 +141,56 @@ async def pipe_input(
             raise asyncio.CancelledError
         yield PipeInput(reader, duplicate)
     finally:
-        cancelled = False
-        if transport is not None:
-            transport.close()
-            cancelled = await _closed(protocol.closed)
-        else:
-            pipe.close()
-        if not pipe.closed or not _descriptor_closed(duplicate):
-            message = "input_cleanup_failed"
-            raise OSError(message) from None
-        if on_closed is not None:
-            on_closed()
-        if cancelled:
-            raise asyncio.CancelledError
+        with cleanup_scope():
+            step = cleanup_step()
+            cancelled = False
+            if transport is not None:
+                transport.close()
+                cancelled = await _closed(protocol.closed)
+            else:
+                pipe.close()
+            if not pipe.closed or not _descriptor_closed(duplicate):
+                message = "input_cleanup_failed"
+                raise OSError(message) from None
+            if on_closed is not None:
+                on_closed()
+            step.complete()
+            if cancelled:
+                raise asyncio.CancelledError
+
+
+class _CleanupExit[T]:
+    """Observe SDK exit separately from its body, preserving suppression."""
+
+    def __init__(self, owner: AbstractAsyncContextManager[T]) -> None:
+        self._owner = owner
+
+    async def __aenter__(self) -> T:
+        return await self._owner.__aenter__()
+
+    async def __aexit__(
+        self,
+        kind: type[BaseException] | None,
+        incoming: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> bool | None:
+        with cleanup_scope(incoming=incoming):
+            step = cleanup_step()
+            try:
+                suppressed = await self._owner.__aexit__(kind, incoming, traceback)
+            except asyncio.CancelledError as error:
+                if error is incoming:
+                    step.complete()
+                raise
+            except Exception as error:
+                if error is incoming:
+                    step.complete()
+                else:
+                    step.fail()
+                raise
+            else:
+                step.complete()
+                return suppressed
 
 
 @asynccontextmanager
@@ -166,6 +206,8 @@ async def stdio_server(
     # SDK's annotation is narrower than its actual async-iterator-only usage.
     async with (
         pipe_input(sys.stdin.fileno(), on_closed=on_closed) as source,
-        sdk_stdio_server(stdin=cast("anyio.AsyncFile[str]", source)) as streams,
+        _CleanupExit(
+            sdk_stdio_server(stdin=cast("anyio.AsyncFile[str]", source))
+        ) as streams,
     ):
         yield streams

@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable
 from typing import Never, Protocol
 
+from computer_use_agent.lifecycle import cleanup_step
 from computer_use_agent.window_contracts import (
     NativeTree,
     WindowReadError,
@@ -106,6 +107,7 @@ class WindowSession:
 
     async def close(self) -> None:
         """Revoke immediately and finish cleanup despite repeated cancellation."""
+        step = cleanup_step()
         self._closed = True
         self._snapshot = None
         if self._closing is None:
@@ -120,9 +122,11 @@ class WindowSession:
             except asyncio.CancelledError:
                 cancelled = True
             except Exception:  # noqa: BLE001 -- sanitize all native errors before public boundary.
+                step.fail()
                 if cancelled:
                     raise asyncio.CancelledError from None
                 _error("internal_error")
+        step.complete()
         if cancelled:
             raise asyncio.CancelledError
 
