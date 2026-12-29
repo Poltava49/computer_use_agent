@@ -195,5 +195,19 @@
       "case": "window_error",
       "clock_reads": 3
     }
+  },
+  "ordering": {
+    "first_failure_expiry": {
+      "ax_call_count": 16,
+      "ax_trace_sha256": "bcc1a1077f723e419368502e7bb97c03e3d87f2b06c1c6bff505b75732e6e513",
+      "case": "first_failure_expiry",
+      "clock_reads": 11
+    },
+    "logging_clock": {
+      "ax_call_count": 21,
+      "ax_trace_sha256": "610d38105bc39b2af9e9d5229fca15facae130f557622635b1dd4298c4bf43d8",
+      "case": "logging_clock",
+      "clock_reads": 18
+    }
   }
 }

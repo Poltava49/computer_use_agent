@@ -21,7 +21,7 @@ expected = set('AXIsProcessTrusted AXUIElementCreateApplication AXUIElementGetTy
 actual = set(re.findall(r'\b(AX[A-Za-z]+)\(', (source / 'SystemUIAXSource.swift').read_text()))
 if actual != expected:
     raise SystemExit('Native shadow audit mismatch')
-for name in ['SystemUIReadAndTaskCausalChecks.swift', 'SystemUIReadDiagnosticChecks.swift']:
+for name in ['SystemUIReadAndTaskCausalChecks.swift', 'SystemUIReadDiagnosticChecks.swift', 'SystemUIReadOrderingChecks.swift']:
     stubs = set(re.findall(r'^func (AX[A-Za-z]+)\(', (tests / name).read_text(), re.M))
     if not expected.issubset(stubs) or 'AXUIElementGetPid' not in stubs:
         raise SystemExit('Native shadow coverage mismatch')
@@ -30,6 +30,9 @@ cases = 'missing_grant window_error tree_names_error tree_count_error tree_count
 baseline = json.loads((tests / 'SystemUIReadBaseline.json').read_text())
 if set(baseline['matrix']) != set(cases):
     raise SystemExit('Baseline cases mismatch')
+ordering = ['first_failure_expiry', 'logging_clock']
+if set(baseline['ordering']) != set(ordering):
+    raise SystemExit('Ordering baseline cases mismatch')
 
 def run(argv, budget):
     child = subprocess.Popen(argv, start_new_session=True, stdout=subprocess.PIPE,
@@ -60,6 +63,7 @@ with tempfile.TemporaryDirectory(prefix='owned-system-ui-read-check-') as direct
     suites = [
         ('causal', native, 'SystemUIReadAndTaskCausalChecks.swift'),
         ('matrix', native, 'SystemUIReadDiagnosticChecks.swift'),
+        ('ordering', native, 'SystemUIReadOrderingChecks.swift'),
         ('formatter', [*common, 'TrialLog'], 'ComputerTaskDiagnosticChecks.swift'),
     ]
     for name, modules, check in suites:
@@ -77,6 +81,11 @@ with tempfile.TemporaryDirectory(prefix='owned-system-ui-read-check-') as direct
                 value = trace(run([str(binary), case], 10))
                 if value != baseline['matrix'][case]:
                     raise SystemExit('Matrix baseline AX/clock trace changed: ' + case)
+        elif name == 'ordering':
+            for case in ordering:
+                value = trace(run([str(binary), case], 10))
+                if value != baseline['ordering'][case]:
+                    raise SystemExit('Ordering baseline AX/clock trace changed: ' + case)
         else:
             run([str(binary)], 10)
 print('All mandatory native read/task diagnostic checks PASS')
