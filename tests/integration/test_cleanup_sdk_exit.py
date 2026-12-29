@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     "mode", ["normal", "passthrough", "suppress", "new_error", "new_group", "cancel"]
 )
 def test_actual_stdio_exit_receipt_cannot_be_erased_by_pipe_close(  # noqa: C901, PLR0915 -- one owned pipe fixture preserves exit ordering.
-    mode: str
+    mode: str,
 ) -> None:
     async def run() -> None:  # noqa: C901, PLR0915 -- SDK triple/FD/terminal checks share one context.
         lifecycle = importlib.import_module("computer_use_agent.lifecycle")
