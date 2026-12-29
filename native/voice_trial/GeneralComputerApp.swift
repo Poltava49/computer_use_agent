@@ -13,6 +13,7 @@ final class GeneralComputerApp: NSObject, NSApplicationDelegate, NSWindowDelegat
     private var recording = false
     private var observers: [NSObjectProtocol] = []
     private var terminating = false
+    private var voiceStart: VoiceStartController?
     private var start: NSButton { content.start }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -30,17 +31,37 @@ final class GeneralComputerApp: NSObject, NSApplicationDelegate, NSWindowDelegat
         let executor = SystemUIExecutor(source: SystemUIAXSource())
         owner = ComputerUseOwner.compose(execution: executor, grant: executor,
             planner: planner, presenter: self)
+        let shortcut = VoiceStartController(registration: SystemVoiceHotKey(api: .native()),
+            phase: { [weak self] in
+                guard let self, !self.terminating, let owner = self.owner else { return .unavailable }
+                if self.recording { return .recording }
+                return owner.busy ? .busy : .idle
+            }, start: { [weak self] in
+                self?.panel.orderFrontRegardless(); self?.begin()
+            }, stop: { [weak self] in self?.stop() })
+        voiceStart = shortcut
+        let shortcutAvailability = shortcut.activate()
         let center = NSWorkspace.shared.notificationCenter
         for name in [NSWorkspace.willSleepNotification, NSWorkspace.sessionDidResignActiveNotification] {
             observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 guard let owner = self else { return }
-                Task { @MainActor in owner.stop() }
+                Task { @MainActor in owner.voiceStart?.suspend(); owner.stop() }
             })
         }
-        status("Нажмите «Начать». Произнесите «Саманта» и поручение. Активное окно останется на месте.")
+        for name in [NSWorkspace.didWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
+            observers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                guard let owner = self else { return }
+                Task { @MainActor in owner.voiceStart?.resume() }
+            })
+        }
+        if shortcutAvailability == .ready {
+            status("Нажмите ⌃⌥Space или «Начать». Произнесите «Саманта» и поручение. Повторное нажатие остановит задачу.")
+        } else {
+            status("Сочетание ⌃⌥Space недоступно. Нажмите «Начать» и произнесите «Саманта» и поручение.")
+        }
     }
     @objc private func begin() {
-        guard let owner, !owner.busy, !recording else { return }
+        guard !terminating, let owner, !owner.busy, !recording else { return }
         attempt += 1; recording = true; start.isEnabled = false
         let generation = UUID(); speechGeneration = generation
         speech.start(deadline: ProcessInfo.processInfo.systemUptime + 60, attempt: attempt) { [weak self] event in
@@ -83,7 +104,7 @@ final class GeneralComputerApp: NSObject, NSApplicationDelegate, NSWindowDelegat
     func windowWillClose(_ notification: Notification) { stop() }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateLater }
-        terminating = true; stop()
+        terminating = true; voiceStart?.shutdown(); stop()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { sender.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
