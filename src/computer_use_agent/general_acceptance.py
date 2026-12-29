@@ -517,7 +517,7 @@ def main(argv: list[str] | None = None) -> int:
         # A buffered stream may retry a failed write during interpreter shutdown.
         sys.stdout = None
         return 130
-    except OSError:
+    except (OSError, ValueError):
         sys.stdout = None
         return 2
     return code
