@@ -6,6 +6,24 @@ import Foundation
 @main
 struct TrialWhisperChecks {
     private static let phrase = "Саманта, открой Сафари"
+    private enum CheckCase: String {
+        case exit, valid, limit256, limit257, overflow, invalid, control, empty
+        case cancel, restart, suite
+    }
+    private enum Stage: String {
+        case begin, complete, accepted
+        case helperReady = "helper_ready", stopRequested = "stop_requested"
+        case cleanupComplete = "cleanup_complete"
+    }
+    private static let progressStart = ProcessInfo.processInfo.systemUptime
+    private static func progress(_ check: CheckCase, _ stage: Stage) {
+        let started = progressStart
+        let elapsed = ProcessInfo.processInfo.systemUptime - started
+        guard elapsed.isFinite, elapsed >= 0, elapsed <= 60 else { return }
+        let milliseconds = Int((elapsed * 1000).rounded(.down))
+        let line = "whisper_check case=\(check.rawValue) stage=\(stage.rawValue) elapsed_ms=\(milliseconds)\n"
+        FileHandle.standardError.write(Data(line.utf8))
+    }
 
     // Re-enter this executable through the temporary whisper-cli symlink.
     private static func helper(_ args: [String]) throws {
@@ -51,6 +69,7 @@ struct TrialWhisperChecks {
             try helper(args)
             return
         }
+        progress(.suite, .begin)
         let files = FileManager.default
         let dir = files.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try files.createDirectory(at: dir, withIntermediateDirectories: false)
@@ -67,6 +86,9 @@ struct TrialWhisperChecks {
         let runner = TrialWhisper(directory: dir)
         var replies = [String?]()
         func run(_ mode: String, expected: String?) throws {
+            let check = mode == "256" ? CheckCase.limit256 :
+                (mode == "257" ? CheckCase.limit257 : CheckCase(rawValue: mode))
+            if let check { progress(check, .begin) }
             try mode.write(to: model, atomically: true, encoding: .utf8)
             let previous = replies.count
             runner.start(audio, deadline: ProcessInfo.processInfo.systemUptime + 10) {
@@ -74,6 +96,7 @@ struct TrialWhisperChecks {
             }
             waitUntil { replies.count > previous }
             precondition(replies.count == previous + 1 && replies[previous] == expected, mode)
+            if let check { progress(check, .complete) }
         }
 
         // Exercise the real broken pipe path, even if the caller ignores SIGPIPE.
@@ -86,6 +109,7 @@ struct TrialWhisperChecks {
             try run(mode, expected: nil)
         }
 
+        progress(.cancel, .begin)
         try "stall".write(to: model, atomically: true, encoding: .utf8)
         let ready = dir.appendingPathComponent("ready")
         runner.start(audio, deadline: ProcessInfo.processInfo.systemUptime + 10) { _ in
@@ -98,13 +122,18 @@ struct TrialWhisperChecks {
             pid = child
             return true
         }
+        progress(.cancel, .helperReady)
+        progress(.cancel, .stopRequested)
         runner.stop()
         var exits = 0
         runner.stop { exits += 1 }
         waitUntil { exits == 1 && !runner.busy }
         precondition(kill(pid, 0) == -1 && errno == ESRCH)
+        progress(.cancel, .cleanupComplete)
+        progress(.cancel, .complete)
         // While cleanup is pending, start returns nil synchronously. An accepted
         // new request proves that the previous completion has run on the main queue.
+        progress(.restart, .begin)
         try "valid".write(to: model, atomically: true, encoding: .utf8)
         var accepted = false
         var finished = false
@@ -123,6 +152,9 @@ struct TrialWhisperChecks {
             starting = false
             return accepted
         }
+        progress(.restart, .accepted)
         waitUntil { finished }
+        progress(.restart, .complete)
+        progress(.suite, .complete)
     }
 }
