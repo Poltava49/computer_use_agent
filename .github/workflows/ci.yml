@@ -49,6 +49,7 @@ jobs:
       - run: sh tests/native/voice_trial/run-computer-loop-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-checks.sh
       - run: sh tests/native/voice_trial/run-general-live-fixture-checks.sh
+      - run: sh tests/native/voice_trial/run-scroll-live-fixture-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-composition-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-generation-checks.sh
       - run: sh tests/native/voice_trial/run-generic-press-checks.sh
