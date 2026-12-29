@@ -65,6 +65,18 @@ enum TrialLog {
         category: "trial"
     )
 
+    static func voiceLatencyLine(_ evidence: VoiceLatencyEvidence) -> String {
+        func duration(_ value: Int?) -> String {
+            guard let value, (0...60000).contains(value) else { return "unknown" }
+            return String(value)
+        }
+        let attempt = (1...2147483647).contains(evidence.attempt) ? String(evidence.attempt) : "unknown"
+        return "event=voice_latency attempt=\(attempt) phase=first_proposal basis=presenter_return end_of_speech=unknown asr_final_to_proposal_ms=\(duration(evidence.asrFinalToProposalMs)) window_consent_ms=\(duration(evidence.windowConsentMs)) machine_ms=\(duration(evidence.machineMs)) goal=not_proven"
+    }
+    static func voiceLatency(_ evidence: VoiceLatencyEvidence) {
+        logger.notice("\(voiceLatencyLine(evidence), privacy: .public)")
+    }
+
     static func systemUIReadFailed(_ diagnostic: SystemUIReadDiagnostic) {
         logger.notice("\(diagnostic.line, privacy: .public)")
     }

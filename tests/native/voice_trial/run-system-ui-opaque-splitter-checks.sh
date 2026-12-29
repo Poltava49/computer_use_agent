@@ -53,7 +53,7 @@ with tempfile.TemporaryDirectory(prefix='owned-opaque-splitter-check-') as direc
         modules = native if name != 'State' else common
         sources = [str(source / (module + '.swift')) for module in modules]
         if name == 'State':
-            sources.append(str(source / 'TrialLog.swift'))
+            sources.extend(str(source / name) for name in ['VoiceLatency.swift', 'TrialLog.swift'])
         test = tests / ('SystemUIOpaqueSplitter' + name + 'Checks.swift')
         run(['/usr/bin/swiftc', '-warnings-as-errors', '-module-cache-path', str(cache),
              *sources, str(test), '-o', str(binary)], 120)
