@@ -11,6 +11,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from computer_use_agent.execution import Reading, Session
+from computer_use_agent.lifecycle import cleanup_step
 
 
 class Child(Protocol):
@@ -81,6 +82,7 @@ class Selection:
 
 
 async def _worker(call: Callable[[], object]) -> object:
+    step = cleanup_step()
     # The retained worker must outlive even repeated direct cancellation.
     task = asyncio.get_running_loop().run_in_executor(None, copy_context().run, call)
     cancelled = False
@@ -94,12 +96,15 @@ async def _worker(call: Callable[[], object]) -> object:
                 try:
                     value = task.result()
                 except Exception:  # noqa: BLE001 -- cancellation owns terminal outcome.
+                    step.fail()
                     raise asyncio.CancelledError from None
                 break
         except Exception:
+            step.fail()
             if cancelled:
                 raise asyncio.CancelledError from None
             raise
+    step.complete()
     if cancelled:
         raise asyncio.CancelledError
     return value

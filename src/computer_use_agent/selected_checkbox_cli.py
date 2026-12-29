@@ -7,7 +7,7 @@ import sys
 from typing import Never
 
 from computer_use_agent.execution import Session
-from computer_use_agent.lifecycle import ShutdownError, supervise
+from computer_use_agent.lifecycle import ShutdownError, cleanup_scope, supervise
 from computer_use_agent.macos import _worker
 from computer_use_agent.selected_checkbox import (
     SelectedCheckboxSelection,
@@ -75,10 +75,11 @@ async def launch(pid: int, index: int, path: tuple[int, ...]) -> None:
         session = SelectedCheckboxSession(selection)
         await serve(session.session)
     finally:
-        if session is not None:
-            await session.close()
-        elif readers:
-            await _worker(readers[0].close)
+        with cleanup_scope():
+            if session is not None:
+                await session.close()
+            elif readers:
+                await _worker(readers[0].close)
 
 
 class _Arguments(argparse.ArgumentParser):

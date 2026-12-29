@@ -17,7 +17,12 @@ from computer_use_agent.checkbox_review import (
     ReviewError,
     ReviewPreview,
 )
-from computer_use_agent.lifecycle import ShutdownError, stop_event, supervise
+from computer_use_agent.lifecycle import (
+    ShutdownError,
+    cleanup_scope,
+    stop_event,
+    supervise,
+)
 from computer_use_agent.macos import _worker
 from computer_use_agent.selected_checkbox import (
     Native,
@@ -247,20 +252,21 @@ async def launch(pid: int, index: int, path: tuple[int, ...]) -> None:
         session = SelectedCheckboxSession(selections[0])
         await serve(session.session)
     finally:
-        try:
-            if selections:
-                selections[0].revoke()
-            if session is not None:
-                await session.close()
-            elif selections:
-                await _worker(selections[0].close)
-            elif reviews:
-                await _worker(reviews[0].close)
-            elif natives:
-                await _worker(natives[0].close)
-        finally:
-            if terminals:
-                await _worker(terminals[0].__exit__)
+        with cleanup_scope():
+            try:
+                if selections:
+                    selections[0].revoke()
+                if session is not None:
+                    await session.close()
+                elif selections:
+                    await _worker(selections[0].close)
+                elif reviews:
+                    await _worker(reviews[0].close)
+                elif natives:
+                    await _worker(natives[0].close)
+            finally:
+                if terminals:
+                    await _worker(terminals[0].__exit__)
 
 
 def main() -> None:

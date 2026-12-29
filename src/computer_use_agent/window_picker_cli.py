@@ -10,7 +10,7 @@ from uuid import uuid4
 
 from computer_use_agent.checkbox_review import ReviewError
 from computer_use_agent.checkbox_review_cli import Terminal
-from computer_use_agent.lifecycle import ShutdownError, supervise
+from computer_use_agent.lifecycle import ShutdownError, cleanup_scope, supervise
 from computer_use_agent.macos import _worker
 from computer_use_agent.selected_checkbox_cli import _Arguments
 from computer_use_agent.window_picker_contracts import PickerEntry
@@ -173,18 +173,19 @@ async def launch() -> None:
         session = WindowSession(readers[0])
         await serve(session)
     finally:
-        try:
-            if session is not None:
-                await session.close()
-            elif readers:
-                await _worker(readers[0].close)
-        finally:
+        with cleanup_scope():
             try:
-                if catalogs:
-                    await _worker(catalogs[0].close)
+                if session is not None:
+                    await session.close()
+                elif readers:
+                    await _worker(readers[0].close)
             finally:
-                if terminals:
-                    await _worker(terminals[0].__exit__)
+                try:
+                    if catalogs:
+                        await _worker(catalogs[0].close)
+                finally:
+                    if terminals:
+                        await _worker(terminals[0].__exit__)
 
 
 def main() -> None:

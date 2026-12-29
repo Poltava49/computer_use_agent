@@ -2,12 +2,12 @@
 set -eu
 cd "$(dirname "$0")/../../.."
 python3 - <<'PY'
-import os
 from pathlib import Path
-import signal
-import subprocess
+import sys
 import tempfile
 root=Path.cwd();src=root/'native/voice_trial'
+sys.path.insert(0,str(root/'tests/native/voice_trial'))
+from wake_boundary_runner import run_step
 cache=root/'build/wake-boundary-cache';cache.mkdir(parents=True,exist_ok=True)
 suites=[
     ('WakeBoundaryChecks.swift',['TrialPlan.swift']),
@@ -20,16 +20,7 @@ with tempfile.TemporaryDirectory(prefix='owned-wake-check-') as folder:
         binary=Path(folder)/f'checks-{number}'
         commands=[(['/usr/bin/swiftc','-warnings-as-errors','-module-cache-path',str(cache),*[str(src/n) for n in names],str(root/'tests/native/voice_trial'/suite),'-o',str(binary)],120),([str(binary)],10)]
         for index,(argv,budget) in enumerate(commands):
-            child=subprocess.Popen(argv,start_new_session=True,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
-            try:
-                out,err=child.communicate(timeout=budget)
-            except subprocess.TimeoutExpired:
-                if child.poll() is None:os.killpg(child.pid,signal.SIGKILL)
-                child.communicate(timeout=5)
-                print('phase='+('compile' if index==0 else 'runtime')+' status=TIMEOUT',flush=True)
-                raise SystemExit(124)
-            if out:print(out[:65536].decode('utf-8','replace'),end='')
-            if err:print(err[:65536].decode('utf-8','replace'),end='')
-            if child.returncode:raise SystemExit(child.returncode)
+            code=run_step(argv,budget,'compile' if index==0 else 'runtime')
+            if code:raise SystemExit(code)
         print('suite='+suite+' status=PASS',flush=True)
 PY

@@ -64,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix='owned-system-ui-read-check-') as direct
         ('causal', native, 'SystemUIReadAndTaskCausalChecks.swift'),
         ('matrix', native, 'SystemUIReadDiagnosticChecks.swift'),
         ('ordering', native, 'SystemUIReadOrderingChecks.swift'),
-        ('formatter', [*common, 'TrialLog'], 'ComputerTaskDiagnosticChecks.swift'),
+        ('formatter', [*common, 'VoiceLatency', 'TrialLog'], 'ComputerTaskDiagnosticChecks.swift'),
     ]
     for name, modules, check in suites:
         binary = folder / name
