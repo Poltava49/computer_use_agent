@@ -15,7 +15,8 @@ final class SystemVoiceHotKey: VoiceStartRegistration {
     init(api: VoiceHotKeyAPI) { self.api = api }
 
     func install(_ callback: @escaping @MainActor (VoiceStartEdge) -> Void) -> VoiceStartAvailability {
-        guard !attempted else { return outcome }
+        // Removal is terminal, including removal before the first registration.
+        guard removed == nil, !attempted else { return outcome }
         attempted = true; self.callback = callback
         let token = generation
         guard api.installHandler({ [weak self] edge in
