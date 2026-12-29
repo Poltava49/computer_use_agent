@@ -1,0 +1,199 @@
+{
+  "baseline_sha": "24288e17364abdd7af65d227ae704d6ec35080eb",
+  "causal_read": {
+    "ax_trace": [
+      "trust",
+      "create_application",
+      "timeout",
+      "attribute_focused_window",
+      "get_type_id",
+      "timeout",
+      "attribute_names",
+      "timeout",
+      "attribute_role",
+      "timeout",
+      "attribute_role",
+      "timeout",
+      "attribute_title",
+      "timeout",
+      "attribute_enabled",
+      "timeout",
+      "attribute_visible",
+      "timeout",
+      "attribute_focused",
+      "timeout",
+      "action_names"
+    ],
+    "clock_reads": 18
+  },
+  "matrix": {
+    "checkbox_invalid": {
+      "ax_call_count": 44,
+      "ax_trace_sha256": "e461cd4f459974131b9aae92708f8c8ad8438a7f3ee8a89e30db2278573b2e7c",
+      "case": "checkbox_invalid",
+      "clock_reads": 37
+    },
+    "child_type": {
+      "ax_call_count": 12,
+      "ax_trace_sha256": "b275fd33b060322bc06fe376106a6e5467fb7c2dd71779159d40c3c0bf466a83",
+      "case": "child_type",
+      "clock_reads": 8
+    },
+    "depth_limit": {
+      "ax_call_count": 96,
+      "ax_trace_sha256": "1d89c44e09502671887d964a3ce684cb97798b92ae781e727bbe9650353752bb",
+      "case": "depth_limit",
+      "clock_reads": 56
+    },
+    "depth_success": {
+      "ax_call_count": 278,
+      "ax_trace_sha256": "a6932dffa1d2b3ac79fb87af5b0d3ef813deb10742a2359c225cf76ff41f2f85",
+      "case": "depth_success",
+      "clock_reads": 227
+    },
+    "duplicate": {
+      "ax_call_count": 15,
+      "ax_trace_sha256": "9de5bdf92f796464b75ddbffefe020b7976c6164f25fd5146b5c8ab5233b3ee1",
+      "case": "duplicate",
+      "clock_reads": 9
+    },
+    "invalid_name": {
+      "ax_call_count": 21,
+      "ax_trace_sha256": "610d38105bc39b2af9e9d5229fca15facae130f557622635b1dd4298c4bf43d8",
+      "case": "invalid_name",
+      "clock_reads": 18
+    },
+    "missing_grant": {
+      "ax_call_count": 0,
+      "ax_trace_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "case": "missing_grant",
+      "clock_reads": 0
+    },
+    "missing_role": {
+      "ax_call_count": 11,
+      "ax_trace_sha256": "f2f87f64b4e6beb8511ab1a6aebaffc8e3a0b8dcf86204ede6d74a47e2cd8b5f",
+      "case": "missing_role",
+      "clock_reads": 7
+    },
+    "node_actions_error": {
+      "ax_call_count": 21,
+      "ax_trace_sha256": "610d38105bc39b2af9e9d5229fca15facae130f557622635b1dd4298c4bf43d8",
+      "case": "node_actions_error",
+      "clock_reads": 18
+    },
+    "nodes_limit": {
+      "ax_call_count": 1545,
+      "ax_trace_sha256": "d3c63979f47cc1e61132e5452cc5d2bc7a2f05bc73548350126cb2a6c18336db",
+      "case": "nodes_limit",
+      "clock_reads": 519
+    },
+    "nodes_success": {
+      "ax_call_count": 8717,
+      "ax_trace_sha256": "12efb39d18da56080ca4a0ae1217d05c07abac0c5bbe134ef737176d6d2c6c84",
+      "case": "nodes_success",
+      "clock_reads": 7180
+    },
+    "nontraced_after_failure": {
+      "ax_call_count": 33,
+      "ax_trace_sha256": "fc448ff37d2861364d9ee32ed9fea3d0bbfd4491311604a3dec6bebcc10665b5",
+      "case": "nontraced_after_failure",
+      "clock_reads": 31
+    },
+    "optional_missing_success": {
+      "ax_call_count": 26,
+      "ax_trace_sha256": "4b8d85c70d2bffe739f4b02d18ddb8884da39c9d2c659a706f2468fbf3de682f",
+      "case": "optional_missing_success",
+      "clock_reads": 22
+    },
+    "reset_sequence": {
+      "ax_call_count": 58,
+      "ax_trace_sha256": "616d645b5989b58cf2fba405c3ec9c366d80482c91c8ac889a0dede229c6fbaf",
+      "case": "reset_sequence",
+      "clock_reads": 48
+    },
+    "scroll_foreign_child": {
+      "ax_call_count": 58,
+      "ax_trace_sha256": "19b4b8380543fa6a496b2b6e6b9c750e6ce43f51152e81b8f338093539f19176",
+      "case": "scroll_foreign_child",
+      "clock_reads": 45
+    },
+    "tree_count_error": {
+      "ax_call_count": 9,
+      "ax_trace_sha256": "68b85e084f21642fe069816be3ba14ce33a2d8c873eac9e96919a24bcac511a5",
+      "case": "tree_count_error",
+      "clock_reads": 6
+    },
+    "tree_count_negative": {
+      "ax_call_count": 9,
+      "ax_trace_sha256": "68b85e084f21642fe069816be3ba14ce33a2d8c873eac9e96919a24bcac511a5",
+      "case": "tree_count_negative",
+      "clock_reads": 6
+    },
+    "tree_count_overflow": {
+      "ax_call_count": 9,
+      "ax_trace_sha256": "68b85e084f21642fe069816be3ba14ce33a2d8c873eac9e96919a24bcac511a5",
+      "case": "tree_count_overflow",
+      "clock_reads": 6
+    },
+    "tree_names_error": {
+      "ax_call_count": 7,
+      "ax_trace_sha256": "513b148c5e7563055211e5a9f473bc7670682e03a6aeaf7767690d127a9fcf43",
+      "case": "tree_names_error",
+      "clock_reads": 5
+    },
+    "tree_values_error": {
+      "ax_call_count": 11,
+      "ax_trace_sha256": "ed156d77981d106ff5e1ae5a7c02f74c82df9df65d0ff5a4ec3594accb3e2177",
+      "case": "tree_values_error",
+      "clock_reads": 7
+    },
+    "verify_false": {
+      "ax_call_count": 26,
+      "ax_trace_sha256": "4b8d85c70d2bffe739f4b02d18ddb8884da39c9d2c659a706f2468fbf3de682f",
+      "case": "verify_false",
+      "clock_reads": 28
+    },
+    "verify_goal_missing": {
+      "ax_call_count": 0,
+      "ax_trace_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "case": "verify_goal_missing",
+      "clock_reads": 4
+    },
+    "verify_revoked": {
+      "ax_call_count": 0,
+      "ax_trace_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "case": "verify_revoked",
+      "clock_reads": 0
+    },
+    "verify_role_changed": {
+      "ax_call_count": 26,
+      "ax_trace_sha256": "4b8d85c70d2bffe739f4b02d18ddb8884da39c9d2c659a706f2468fbf3de682f",
+      "case": "verify_role_changed",
+      "clock_reads": 27
+    },
+    "verify_true": {
+      "ax_call_count": 26,
+      "ax_trace_sha256": "4b8d85c70d2bffe739f4b02d18ddb8884da39c9d2c659a706f2468fbf3de682f",
+      "case": "verify_true",
+      "clock_reads": 28
+    },
+    "verify_unknown": {
+      "ax_call_count": 26,
+      "ax_trace_sha256": "4b8d85c70d2bffe739f4b02d18ddb8884da39c9d2c659a706f2468fbf3de682f",
+      "case": "verify_unknown",
+      "clock_reads": 27
+    },
+    "web_document_fallback_success": {
+      "ax_call_count": 51,
+      "ax_trace_sha256": "ffb474eca371fb134068a5008a2a66714cfb416a5fb77eebcaf846e16dd09dc0",
+      "case": "web_document_fallback_success",
+      "clock_reads": 43
+    },
+    "window_error": {
+      "ax_call_count": 4,
+      "ax_trace_sha256": "066ca7e70e32822a77c33ff1a4f694dff009104f433dbd38517393c361c396ff",
+      "case": "window_error",
+      "clock_reads": 3
+    }
+  }
+}

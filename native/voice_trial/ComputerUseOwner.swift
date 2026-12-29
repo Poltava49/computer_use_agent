@@ -179,6 +179,7 @@ final class ComputerUseOwner {
     }
     private func completed(_ result: ComputerTaskResult) {
         authorization.deadline = nil; timer?.cancel(); running = false
+        TrialLog.computerTaskFinished(result)
         presenter.status(ComputerPresentationText.result(result))
     }
 }

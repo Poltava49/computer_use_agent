@@ -65,6 +65,31 @@ enum TrialLog {
         category: "trial"
     )
 
+    static func systemUIReadFailed(_ diagnostic: SystemUIReadDiagnostic) {
+        logger.notice("\(diagnostic.line, privacy: .public)")
+    }
+
+    static func computerTaskLine(_ result: ComputerTaskResult) -> String {
+        let phase: String
+        if result.status == .unsupported {
+            phase = result.planCount == 0 ? "initial_observation" :
+                (1...11).contains(result.planCount) ? "completion_verification" : "invalid_counter"
+        } else { phase = "terminal" }
+        var fields = ["event=computer_task_finished", "phase=\(phase)",
+            "status=\(result.status.rawValue)", "reason=\(result.reason.rawValue)",
+            "effect=\(result.effect.rawValue)"]
+        for (name, value, maximum) in [("plans", result.planCount, 11),
+            ("actions", result.actionCount, 10), ("observations", result.observationCount, 11),
+            ("elapsed_ms", result.elapsedMs, 60000)] {
+            if (0...maximum).contains(value) { fields.append("\(name)=\(value)") }
+        }
+        return fields.joined(separator: " ")
+    }
+
+    static func computerTaskFinished(_ result: ComputerTaskResult) {
+        logger.notice("\(computerTaskLine(result), privacy: .public)")
+    }
+
     static func browserRejected(_ diagnostic: BrowserDiagnostic, attempt: Int) {
         logger.notice("\(diagnostic.line(attempt: attempt), privacy: .public)")
     }
