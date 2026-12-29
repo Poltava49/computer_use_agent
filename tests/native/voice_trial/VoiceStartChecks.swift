@@ -49,7 +49,7 @@ private final class FakeNative {
 
 @main struct VoiceStartChecks {
     @MainActor static func main() {
-        policy(); decoder(); controller(); nativeAdapter(); lifecycle()
+        policy(); decoder(); controller(); nativeAdapter(); lifecycle(); removeBeforeInstall()
         print("Voice start checks OK; actual shortcut/GUI/mic/model NOT_RUN; latency UNKNOWN")
     }
 
@@ -160,6 +160,30 @@ private final class FakeNative {
                 precondition(cleanup.trace == ["handler+", "key+", "key-", "handler-"])
             }
         }
+    }
+
+    @MainActor static func removeBeforeInstall() {
+        var handlerLive = false, keyLive = false, callbacks = 0
+        var saved: (@MainActor (VoiceStartEdge) -> Void)?
+        let api = VoiceHotKeyAPI(installHandler: { callback in
+            handlerLive = true; saved = callback; return true
+        }, registerKey: {
+            keyLive = true; return .ready
+        }, unregisterKey: {
+            keyLive = false; return true
+        }, removeHandler: {
+            handlerLive = false; return true
+        })
+        let adapter = SystemVoiceHotKey(api: api)
+        precondition(adapter.remove())
+        _ = adapter.install { _ in callbacks += 1 }
+        let removed = adapter.remove()
+        saved?(.pressed)
+        if !removed || handlerLive || keyLive || callbacks != 0 {
+            print("FAIL R194-01 cleanup_postcondition handler_live=\(handlerLive) key_live=\(keyLive) callbacks=\(callbacks)")
+            exit(1)
+        }
+        print("R194-01 cleanup postcondition PASS")
     }
 
     @MainActor static func lifecycle() {
