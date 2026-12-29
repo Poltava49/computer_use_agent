@@ -227,10 +227,13 @@ enum TrialLog {
         let plan = SystemUIPlan(snapshotID: opaque.snapshotID, contextRef: opaque.contextRef,
             action: .press(targetRef: ref), postcondition: .checked(targetRef: goal, desired: true))!
         check(!plan.valid(in: opaque), "opaque_plan_invalid")
+        check(UIProposal(observation: opaque, plan: plan, deadline: 3, permit: ActionPermit()) == nil, "opaque_proposal_rejected")
         check(opaqueSource.prepare(plan: plan, from: opaque, deadline: 3) == nil, "opaque_prepare_rejected")
         check(opaqueSource.verify(.absent(targetRef: ref), from: opaque, deadline: 3) == false, "opaque_retained_not_absent")
         cases += 3
         NativeShadow.failActions = false; NativeShadow.knownPress = true
+        let oldBinding = UIBinding(snapshotID: opaque.snapshotID, original: opaque.elements[1], contextRef: opaque.contextRef)
+        if case .stale = opaqueSource.read(oldBinding, deadline: 3) {} else { check(false, "opaque_to_known_old_binding_stale") }
         let refreshed = opaqueSource.observe(deadline: 3)!
         check(state(refreshed).actionsKnown && state(refreshed).payload == .pressable, "opaque_to_known_refresh")
         check(state(opaque) != state(refreshed), "opaque_to_known_state_changes")

@@ -54,6 +54,7 @@ jobs:
       - run: sh tests/native/voice_trial/run-computer-grant-drain-checks.sh
       - run: sh tests/native/voice_trial/run-grant-diagnostics-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-read-diagnostic-checks.sh
+      - run: sh tests/native/voice_trial/run-system-ui-opaque-splitter-checks.sh
       - run: sh tests/native/voice_trial/run-wake-boundary-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-boundary-checks.sh
       - run: sh tests/native/voice_trial/run-system-ui-boundary-extended-checks.sh
