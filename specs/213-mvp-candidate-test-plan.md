@@ -3,7 +3,7 @@
 Issue #213. Tester mvp_fast_track, writer/integrator root,
 architect review194_201, reviewer voice194. Standard, defect=false.
 Spec SHA256:
-`917b3aee6c93d74aaf2be72a4381ff7d5086e01bde20646c0b08d17ab0c228e5`.
+`89871d7c2c560f94ff45114cd5789a7362453f38cf082b5c748e19e6a72409ac`.
 База207 `21c92946c68ea4e47b561c6f223408bfa39dd205`.
 Интеграция только после принятого независимого precode.
 
